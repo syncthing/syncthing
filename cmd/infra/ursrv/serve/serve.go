@@ -21,6 +21,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -96,7 +97,7 @@ type distributionMatch struct {
 }
 
 func (cli *CLI) Run() error {
-	slog.Info("Starting", "version", build.Version)
+	slog.Info("Starting", "version", build.LongVersionFor("ursrv"))
 
 	// Listening
 
@@ -268,6 +269,7 @@ func (cli *CLI) saveDumpFile(srv *server, blobs blob.Store) error {
 type server struct {
 	geo     *geoip.Provider
 	reports *xsync.MapOf[string, *contract.Report]
+	reqID   atomic.Int64
 }
 
 func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
@@ -299,7 +301,7 @@ func (s *server) handleNewData(w http.ResponseWriter, r *http.Request) {
 		addr = host
 	}
 
-	log := slog.With("addr", addr)
+	log := slog.With("addr", addr, "reqID", s.reqID.Add(1))
 
 	if net.ParseIP(addr) == nil {
 		addr = ""
@@ -311,6 +313,7 @@ func (s *server) handleNewData(w http.ResponseWriter, r *http.Request) {
 	bs, _ := io.ReadAll(lr)
 	if err := json.Unmarshal(bs, &rep); err != nil {
 		log.Error("Failed to decode JSON", slogutil.Error(err))
+		log.Debug("Malformed report", "len", len(bs), "data", string(bs))
 		http.Error(w, "JSON Decode Error", http.StatusBadRequest)
 		return
 	}
@@ -321,6 +324,7 @@ func (s *server) handleNewData(w http.ResponseWriter, r *http.Request) {
 
 	if err := rep.Validate(); err != nil {
 		log.Error("Failed to validate report", slogutil.Error(err))
+		log.Debug("Invalid report", "len", len(bs), "data", string(bs))
 		http.Error(w, "Validation Error", http.StatusBadRequest)
 		return
 	}

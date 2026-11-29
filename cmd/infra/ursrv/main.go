@@ -13,22 +13,25 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/syncthing/syncthing/cmd/infra/ursrv/serve"
-	"github.com/syncthing/syncthing/lib/build"
 )
 
 type CLI struct {
 	Serve serve.CLI `cmd:"" default:""`
+	Debug bool      `env:"UR_DEBUG"`
 }
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	})))
-
-	slog.Info(build.LongVersionFor("ursrv"))
-
 	var cli CLI
 	ctx := kong.Parse(&cli)
+
+	level := slog.LevelInfo
+	if cli.Debug {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: level,
+	})))
+
 	if err := ctx.Run(); err != nil {
 		log.Fatalf("%s: %v", ctx.Command(), err)
 	}
