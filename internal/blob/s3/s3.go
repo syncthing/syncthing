@@ -11,42 +11,47 @@ import (
 	"io"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/credentials"
-	"github.com/aws/aws-sdk-go/aws/session"
-	"github.com/aws/aws-sdk-go/service/s3"
-	"github.com/aws/aws-sdk-go/service/s3/s3manager"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	transfertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/syncthing/syncthing/internal/blob"
 )
 
 var _ blob.Store = (*Session)(nil)
 
 type Session struct {
-	bucket string
-	s3sess *session.Session
+	bucket   string
+	client   *s3.Client
+	transfer *transfermanager.Client
 }
 
-type Object = s3.Object
+type Object = types.Object
 
 func NewSession(endpoint, region, bucket, accessKeyID, secretKey string) (*Session, error) {
-	sess, err := session.NewSession(&aws.Config{
-		Region:           aws.String(region),
-		Endpoint:         aws.String(endpoint),
-		Credentials:      credentials.NewStaticCredentials(accessKeyID, secretKey, ""),
-		S3ForcePathStyle: aws.Bool(true),
-	})
-	if err != nil {
-		return nil, err
+	opts := s3.Options{
+		Region:       region,
+		Credentials:  credentials.NewStaticCredentialsProvider(accessKeyID, secretKey, ""),
+		UsePathStyle: true,
 	}
+	if endpoint != "" {
+		opts.BaseEndpoint = aws.String(endpoint)
+	}
+	client := s3.New(opts)
+	transfer := transfermanager.New(client, func(opts *transfermanager.Options) {
+		opts.GetObjectType = transfertypes.GetObjectRanges // compat
+	})
 	return &Session{
-		bucket: bucket,
-		s3sess: sess,
+		bucket:   bucket,
+		client:   client,
+		transfer: transfer,
 	}, nil
 }
 
-func (s *Session) Upload(_ context.Context, key string, r io.Reader) error {
-	uploader := s3manager.NewUploader(s.s3sess)
-	_, err := uploader.Upload(&s3manager.UploadInput{
+func (s *Session) Upload(ctx context.Context, key string, r io.Reader) error {
+	_, err := s.transfer.UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 		Body:   r,
@@ -54,19 +59,19 @@ func (s *Session) Upload(_ context.Context, key string, r io.Reader) error {
 	return err
 }
 
-func (s *Session) Download(_ context.Context, key string, w blob.Writer) error {
-	downloader := s3manager.NewDownloader(s.s3sess)
-	_, err := downloader.Download(w, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+func (s *Session) Download(ctx context.Context, key string, w blob.Writer) error {
+	_, err := s.transfer.DownloadObject(ctx, &transfermanager.DownloadObjectInput{
+		Bucket:   aws.String(s.bucket),
+		Key:      aws.String(key),
+		WriterAt: w,
 	})
 	return err
 }
 
-func (s *Session) LatestKey(_ context.Context) (string, error) {
+func (s *Session) LatestKey(ctx context.Context) (string, error) {
 	var latestKey string
 	var lastModified time.Time
-	if err := s.list(func(obj *Object) bool {
+	if err := s.list(ctx, func(obj *Object) bool {
 		if latestKey == "" || obj.LastModified.After(lastModified) {
 			latestKey = *obj.Key
 			lastModified = *obj.LastModified
@@ -78,20 +83,18 @@ func (s *Session) LatestKey(_ context.Context) (string, error) {
 	return latestKey, nil
 }
 
-func (s *Session) list(fn func(*Object) bool) error {
-	svc := s3.New(s.s3sess)
-
+func (s *Session) list(ctx context.Context, fn func(*Object) bool) error {
 	opts := &s3.ListObjectsV2Input{
 		Bucket: aws.String(s.bucket),
 	}
 	for {
-		resp, err := svc.ListObjectsV2(opts)
+		resp, err := s.client.ListObjectsV2(ctx, opts)
 		if err != nil {
 			return err
 		}
 
 		for _, item := range resp.Contents {
-			if !fn(item) {
+			if !fn(&item) {
 				return nil
 			}
 		}
