@@ -68,6 +68,7 @@ const retainBits = fs.ModeSetgid | fs.ModeSetuid | fs.ModeSticky
 var (
 	activity                  = newDeviceActivity()
 	errNoDevice               = errors.New("peers who had this file went away, or the file has changed while syncing. will retry later")
+	errBlockPullingDisabled   = errors.New("block pulling is disabled")
 	errDirPrefix              = "directory has been deleted on a remote device but "
 	errDirHasToBeScanned      = errors.New(errDirPrefix + "contains changed files, scheduling scan")
 	errDirHasIgnored          = errors.New(errDirPrefix + "contains ignored files (see ignore documentation for (?d) prefix)")
@@ -1633,6 +1634,14 @@ func (f *sendReceiveFolder) pullBlock(ctx context.Context, state pullBlockState,
 		} else {
 			state.pullDone(state.block)
 		}
+		out <- state.sharedPullerState
+		return
+	}
+
+	// Local copies and zero-filled blocks can be handled without requesting
+	// data from peers, even when block pulling is disabled.
+	if !f.BlockPulling {
+		state.fail(errBlockPullingDisabled)
 		out <- state.sharedPullerState
 		return
 	}

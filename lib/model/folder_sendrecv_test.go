@@ -1421,3 +1421,98 @@ func startCopier(ctx context.Context, f *sendReceiveFolder, pullChan chan<- pull
 	})
 	return copyChan, wg
 }
+
+func TestBlockPullingDisabled(t *testing.T) {
+	m, f := setupSendReceiveFolder(t)
+	conn := addFakeConn(m, device1, f.ID)
+	f.BlockPulling = false
+	// Exercise zero-filled blocks in the puller instead of the copier's
+	// sparse-file shortcut.
+	f.DisableSparseFiles = true
+	m.mut.Lock()
+	m.folderCfgs[f.ID] = f.FolderConfiguration
+	m.mut.Unlock()
+
+	// Scanning and serving local blocks must remain available.
+	contents := []byte("local contents")
+	writeFile(t, f.Filesystem(), "local", contents)
+	must(t, f.scanSubdirs(t.Context(), nil))
+	local, ok := m.testCurrentFolderFile(f.ID, "local")
+	if !ok {
+		t.Fatal("local file was not scanned")
+	}
+	response, err := m.Request(conn, &protocol.Request{Folder: f.ID, Name: "local", Size: len(contents), Hash: local.Blocks[0].Hash})
+	must(t, err)
+	defer response.Close()
+	if !bytes.Equal(response.Data(), contents) {
+		t.Fatal("incorrect local block contents")
+	}
+
+	// Directories, local copies, empty files, and zero-filled blocks do not
+	// require any block requests. There are no deletions to trigger a pull.
+	zeroes := make([]byte, protocol.MinBlockSize)
+	conn.addFile("dir", 0o755, protocol.FileInfoTypeDirectory, nil)
+	conn.addFile("dir/copy", 0o644, protocol.FileInfoTypeFile, contents)
+	conn.addFile("empty", 0o644, protocol.FileInfoTypeFile, nil)
+	conn.addFile("zeroes", 0o644, protocol.FileInfoTypeFile, zeroes)
+	must(t, m.sdb.Update(f.ID, device1, conn.files))
+	select {
+	case <-f.initialScanFinished:
+	default:
+		close(f.initialScanFinished)
+	}
+	ok, err = f.folder.pull(t.Context())
+	must(t, err)
+	if !ok {
+		t.Fatalf("local operations failed: %v", f.Errors())
+	}
+	must(t, equalContents(f.Filesystem(), "dir/copy", contents))
+	must(t, equalContents(f.Filesystem(), "empty", nil))
+	must(t, equalContents(f.Filesystem(), "zeroes", zeroes))
+	if info, err := f.Filesystem().Stat("dir"); err != nil || !info.IsDir() {
+		t.Fatalf("expected directory to be created: %v", err)
+	}
+	if conn.RequestCallCount() != 0 {
+		t.Fatal("requested blocks for local operations")
+	}
+
+	// A rename can still complete while a file requiring remote blocks fails.
+	local.SetDeleted(device1.Short())
+	remoteContents := []byte("remote contents")
+	conn.addFile("renamed", 0o644, protocol.FileInfoTypeFile, contents)
+	conn.addFile("remote", 0o644, protocol.FileInfoTypeFile, remoteContents)
+	must(t, m.sdb.Update(f.ID, device1, append(conn.files, local)))
+	ok, err = f.folder.pull(t.Context())
+	must(t, err)
+	if ok {
+		t.Fatal("pull succeeded despite needing remote blocks")
+	}
+	if errs := f.Errors(); len(errs) != 1 || errs[0].Path != "remote" || !strings.Contains(errs[0].Err, errBlockPullingDisabled.Error()) {
+		t.Fatalf("expected block pulling disabled error for remote: %v", errs)
+	}
+	must(t, equalContents(f.Filesystem(), "renamed", contents))
+	if _, err := f.Filesystem().Lstat("local"); !fs.IsNotExist(err) {
+		t.Fatalf("expected local file to be deleted: %v", err)
+	}
+	if deleted, ok := m.testCurrentFolderFile(f.ID, "local"); !ok || !deleted.IsDeleted() {
+		t.Fatal("deletion missing from local index")
+	}
+	if conn.RequestCallCount() != 0 {
+		t.Fatal("requested blocks while pulling was disabled")
+	}
+	if _, err := f.Filesystem().Stat("remote"); !fs.IsNotExist(err) {
+		t.Fatalf("remote file should remain absent: %v", err)
+	}
+
+	// Re-enabling pulling must make the same pending file downloadable.
+	f.BlockPulling = true
+	ok, err = f.folder.pull(t.Context())
+	must(t, err)
+	if !ok {
+		t.Fatalf("pull failed after re-enabling block pulling: %v", f.Errors())
+	}
+	if conn.RequestCallCount() == 0 {
+		t.Fatal("no blocks requested after re-enabling pulling")
+	}
+	must(t, equalContents(f.Filesystem(), "remote", remoteContents))
+}
