@@ -73,9 +73,7 @@ func checkServers(deviceID protocol.DeviceID, timeout time.Duration, bootstrapPe
 	wg.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		addresses, err := dht.Lookup(ctx, deviceID, dht.Options{
-			BootstrapPeers: bootstrapPeers,
-		})
+		addresses, err := dht.Lookup(ctx, deviceID, bootstrapPeers)
 		resc <- checkResult{server: "DHT", addresses: addresses, error: err}
 	})
 

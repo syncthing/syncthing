@@ -49,12 +49,15 @@ const (
 	p2pProtocolID                       = p2pProtocolPrefix + "/kad/1.0.0"
 )
 
-var ErrP2PNotFound = errors.New("peer-to-peer discovery record not found")
+var (
+	errNotFound = errors.New("discovery record not found")
+	errNoPeers  = errors.New("no peers")
+)
 
 // Lookup is a utility function for creating a single-use DHT instance and
 // performing a lookup, without starting the full discovery machinery.
-func Lookup(ctx context.Context, deviceID protocol.DeviceID, options Options) ([]string, error) {
-	dht, err := NewSyncthingDHT(options)
+func Lookup(ctx context.Context, deviceID protocol.DeviceID, bootstrapPeers []string) ([]string, error) {
+	dht, err := NewSyncthingDHT(Options{BootstrapPeers: bootstrapPeers})
 	if err != nil {
 		return nil, err
 	}
@@ -72,16 +75,41 @@ func Lookup(ctx context.Context, deviceID protocol.DeviceID, options Options) ([
 }
 
 type Options struct {
-	UDP                     *registry.UDPReuseManager
-	ListenAddresses         []netip.AddrPort
-	BootstrapPeers          []string
-	AdvertiseAddresses      []string
-	Identity                []byte
-	ForceServer             bool
-	ClientOnly              bool
-	ValueDatastore          *db.Typed
-	RoutingDatastore        *db.Typed
-	MaxConnections          int
+	// UDPReuseManager for sharing an UDP socket with BEP QUIC connections
+	UDP *registry.UDPReuseManager
+
+	// Listen addresses for incoming QUIC connections; required for server
+	// mode
+	ListenAddresses []netip.AddrPort
+
+	// Set of bootstrap peers for initial connection, in libp2p "multiaddr"
+	// string format
+	BootstrapPeers []string
+
+	// Set of listen addresses to announce to peers, in libp2p "multiaddr"
+	// string format (without /p2p/ ID)
+	AdvertiseAddresses []string
+
+	// Private Ed25519 key to use as libp2p identity
+	Identity []byte
+
+	// Set to force server mode, assuming global reachability
+	ForceServer bool
+
+	// Set to enforce client mode, the opposite of ForceServer
+	ClientOnly bool
+
+	// Data store for peer discovery records (server mode); use nil to not
+	// persist records
+	ValueDatastore *db.Typed
+
+	// Data store for routing table; use nil to not persist routing table
+	RoutingDatastore *db.Typed
+
+	// Max number of allowed peer connections total, zero for default
+	MaxConnections int
+
+	// Max number of allowed peer connections per subnet, zero for default
 	MaxConnectionsPerSubnet int
 }
 
@@ -244,13 +272,11 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 
 	opts := []kad.Option{
 		kad.BootstrapPeers(peers...),
-		kad.BootstrapOrder(kad.PersistedFirst),       // try known non-bootstrap peers first when starting up
-		kad.DisableProviders(),                       // we do not use IPFS provider records
-		kad.MaxRecordAge(RecordLifetime),             // max time we keep a discovery record
-		kad.ValueGCInterval(RecordLifetime),          // how often to run GC
-		kad.Mode(mode),                               // client/server/auto
-		kad.ProtocolPrefix(p2pProtocolPrefix),        // "/syncthing/kad/1.0.0"
-		kad.RoutingTablePersistence(5 * time.Minute), // how often to store peers to db
+		kad.DisableProviders(),                 // we do not use IPFS provider records
+		kad.MaxRecordAge(MaxRecordLifetime),    // max time we keep a discovery record
+		kad.ValueGCInterval(MaxRecordLifetime), // how often to run GC
+		kad.Mode(mode),                         // client/server/auto
+		kad.ProtocolPrefix(p2pProtocolPrefix),  // "/syncthing/kad/1.0.0"
 
 		// validate discovery records
 		kad.Validator(record.NamespacedValidator{dhtRecordNamespace: dhtRecordValidator{}}),
@@ -268,7 +294,11 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	}
 
 	if options.RoutingDatastore != nil {
-		opts = append(opts, kad.Datastore(newDatastore(options.RoutingDatastore)))
+		opts = append(
+			opts, kad.Datastore(newDatastore(options.RoutingDatastore)),
+			kad.BootstrapOrder(kad.PersistedFirst),     // try known non-bootstrap peers first when starting up
+			kad.RoutingTablePersistence(5*time.Minute), // how often to store peers to db
+		)
 	} else {
 		opts = append(opts, kad.Datastore(dssync.MutexWrap(ds.NewMapDatastore())))
 	}
@@ -347,12 +377,12 @@ func (s *DHT) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addresses
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
-	return nil, ErrP2PNotFound
+	return nil, errNotFound
 }
 
 func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresses []string, certificate []byte, privateKey stdcrypto.Signer) error {
 	if s.ipfs.RoutingTable().Size() == 0 {
-		return errors.New("no discovery peers")
+		return errNoPeers
 	}
 
 	now := time.Now()
@@ -360,7 +390,7 @@ func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresse
 	r := &discoproto.DHTPayload{
 		Certificate: certificate,
 		Addresses:   addresses,
-		ExpiresUnix: uint64(now.Add(RecordLifetime).Unix()), //nolint:gosec // does not wrap
+		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()), //nolint:gosec // does not wrap
 		TimeValue:   timeValue,
 	}
 	value, err := encodeRecord(r, privateKey)

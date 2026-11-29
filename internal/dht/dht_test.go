@@ -61,7 +61,7 @@ func TestDiscoveryTimeValues(t *testing.T) {
 			if got := discoveryTimeValues(id, now); !slices.Equal(got, []uint64{tc.current, tc.previous}) {
 				t.Errorf("at cutoff: got %v, want [%d %d]", got, tc.current, tc.previous)
 			}
-			if got := discoveryTimeValues(id, now.Add(RecordLifetime)); !slices.Equal(got, []uint64{tc.current}) {
+			if got := discoveryTimeValues(id, now.Add(MaxRecordLifetime)); !slices.Equal(got, []uint64{tc.current}) {
 				t.Errorf("after previous record expires: got %v, want [%d]", got, tc.current)
 			}
 		})
@@ -276,7 +276,7 @@ func TestSignedRecord(t *testing.T) {
 	payload := &discoproto.DHTPayload{
 		Certificate: cert.Certificate[0],
 		Addresses:   []string{"tcp://192.0.2.1:22000"},
-		ExpiresUnix: uint64(now.Add(RecordLifetime).Unix()),
+		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()),
 		TimeValue:   discoveryTimeValue(id, now),
 	}
 	key := dhtRecordKey(id, payload.TimeValue)
@@ -306,7 +306,7 @@ func TestSignedRecord(t *testing.T) {
 			t.Errorf("accepted record under incorrect key %q", wrongKey)
 		}
 	}
-	if _, err := validateRecord(key, value, now.Add(RecordLifetime+time.Second)); err == nil {
+	if _, err := validateRecord(key, value, now.Add(MaxRecordLifetime+time.Second)); err == nil {
 		t.Error("accepted expired record")
 	}
 

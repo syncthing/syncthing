@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	RecordLifetime = 2 * time.Hour
+	MaxRecordLifetime = 2 * time.Hour
 
 	dhtSignatureDomain = "syncthing-dht-discovery-v1\x00"
 	dhtRecordKeySeed   = "syncthing-dht-record-key-v1\x00"
@@ -54,7 +54,7 @@ func dhtRecordKey(id protocol.DeviceID, timeValue uint64) string {
 // from that period can still be valid.
 func discoveryTimeValues(id protocol.DeviceID, now time.Time) []uint64 {
 	current := discoveryTimeValue(id, now)
-	oldest := discoveryTimeValue(id, now.Add(-RecordLifetime))
+	oldest := discoveryTimeValue(id, now.Add(-MaxRecordLifetime))
 	if oldest != current {
 		return []uint64{current, oldest}
 	}
@@ -129,7 +129,7 @@ func validateRecord(key string, value []byte, now time.Time) (*discoproto.DHTPay
 		return nil, errors.New("invalid discovery expiration")
 	}
 	expires := time.Unix(int64(payload.ExpiresUnix), 0)
-	if now.After(expires) || expires.After(now.Add(4*RecordLifetime)) {
+	if now.After(expires) || expires.After(now.Add(4*MaxRecordLifetime)) {
 		return nil, errors.New("invalid discovery expiration")
 	}
 

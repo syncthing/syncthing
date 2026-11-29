@@ -196,7 +196,7 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 				if err == nil {
 					published = addresses
 					// 20 - 35 minutes
-					next = time.Now().Add(dht.RecordLifetime/6 + rand.N(dht.RecordLifetime/8)) //nolint:gosec
+					next = time.Now().Add(dht.MaxRecordLifetime/6 + rand.N(dht.MaxRecordLifetime/8)) //nolint:gosec
 				} else {
 					next = time.Now().Add(announceErrorRetryInterval)
 					slog.Debug("Failed to announce", "error", err, "next", next)
