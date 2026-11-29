@@ -37,6 +37,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	quicgo "github.com/quic-go/quic-go"
 
+	"github.com/syncthing/syncthing/internal/db"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
 	"github.com/syncthing/syncthing/lib/connections/registry"
 	"github.com/syncthing/syncthing/lib/protocol"
@@ -76,10 +77,10 @@ type Options struct {
 	BootstrapPeers          []string
 	AdvertiseAddresses      []string
 	Identity                []byte
-	Server                  bool
-	Client                  bool
-	ValueDatastore          ds.Batching
-	RoutingDatastore        ds.Batching
+	ForceServer             bool
+	ClientOnly              bool
+	ValueDatastore          *db.Typed
+	RoutingDatastore        *db.Typed
 	MaxConnections          int
 	MaxConnectionsPerSubnet int
 }
@@ -93,8 +94,11 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	if options.MaxConnectionsPerSubnet < 0 || options.MaxConnectionsPerSubnet > int(^uint(0)>>1)/8 {
 		return nil, errors.New("invalid per-subnet connection limit")
 	}
-	if options.Server && len(options.ListenAddresses) == 0 {
+	if options.ForceServer && len(options.ListenAddresses) == 0 {
 		return nil, errors.New("DHT server requires a QUIC listener")
+	}
+	if options.ForceServer && options.ClientOnly {
+		return nil, errors.New("client only or forced server, pick one")
 	}
 	if options.UDP == nil {
 		options.UDP = registry.NewUDPReuseManager()
@@ -136,7 +140,7 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 		hostOptions = append(hostOptions, libp2p.ListenAddrs(listen...))
 	}
 
-	if options.Server {
+	if options.ForceServer {
 		hostOptions = append(hostOptions, libp2p.ForceReachabilityPublic())
 	}
 
@@ -232,9 +236,9 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	}
 
 	mode := kad.ModeAuto
-	if options.Server {
+	if options.ForceServer {
 		mode = kad.ModeServer
-	} else if options.Client {
+	} else if options.ClientOnly {
 		mode = kad.ModeClient
 	}
 
@@ -258,13 +262,13 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	}
 
 	if options.ValueDatastore != nil {
-		opts = append(opts, kad.ValueDatastore(options.ValueDatastore))
+		opts = append(opts, kad.ValueDatastore(newDatastore(options.ValueDatastore)))
 	} else {
 		opts = append(opts, kad.ValueDatastore(dssync.MutexWrap(ds.NewMapDatastore())))
 	}
 
 	if options.RoutingDatastore != nil {
-		opts = append(opts, kad.Datastore(options.RoutingDatastore))
+		opts = append(opts, kad.Datastore(newDatastore(options.RoutingDatastore)))
 	} else {
 		opts = append(opts, kad.Datastore(dssync.MutexWrap(ds.NewMapDatastore())))
 	}
@@ -272,10 +276,6 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	d, err := kad.New(h, opts...)
 	if err != nil {
 		h.Close()
-		return nil, err
-	}
-
-	if err := d.Bootstrap(context.Background()); err != nil {
 		return nil, err
 	}
 

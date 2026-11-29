@@ -118,11 +118,11 @@ func run(ctx context.Context, cli CLI) error {
 		ListenAddresses:         listen,
 		AdvertiseAddresses:      cli.Advertise,
 		BootstrapPeers:          cli.Bootstrap,
-		Server:                  true,
+		ForceServer:             true,
 		MaxConnections:          cli.MaxConnections,
 		MaxConnectionsPerSubnet: cli.MaxConnectionsPerSubnet,
-		ValueDatastore:          dht.NewDatastore(db.NewTyped(store, "dht-values")),
-		RoutingDatastore:        dht.NewDatastore(db.NewTyped(store, "dht-routing")),
+		ValueDatastore:          db.NewTyped(store, "dht-values"),
+		RoutingDatastore:        db.NewTyped(store, "dht-routing"),
 	})
 	if err != nil {
 		return err

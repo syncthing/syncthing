@@ -170,7 +170,7 @@ func TestAnnounceLookup(t *testing.T) {
 	// The server is the bootstrap node in this scenario
 	server := newDHT(Options{
 		ListenAddresses: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:0")},
-		Server:          true,
+		ForceServer:     true,
 	})
 
 	// Connects a client to the bootstrap node

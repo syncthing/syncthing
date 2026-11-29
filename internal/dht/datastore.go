@@ -21,9 +21,9 @@ type datastore struct {
 	store *db.Typed
 }
 
-// NewDatastore provides database-backed storage for DHT values or routing
+// newDatastore provides database-backed storage for DHT values or routing
 // data.
-func NewDatastore(store *db.Typed) ds.Batching {
+func newDatastore(store *db.Typed) ds.Batching {
 	return &datastore{store: store}
 }
 

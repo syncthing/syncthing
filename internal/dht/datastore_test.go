@@ -25,7 +25,7 @@ func TestDatastoreQuery(t *testing.T) {
 	})
 
 	ctx := t.Context()
-	store := NewDatastore(db.NewTyped(backend, "dht"))
+	store := newDatastore(db.NewTyped(backend, "dht"))
 	for key, value := range map[string]string{
 		"/records/first": "value",
 		"/other/second":  "excluded",
