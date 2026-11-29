@@ -68,33 +68,40 @@ jobs:
           cache: false
           check-latest: true
 
+      - name: Get Go version
+        id: get-go
+        run: |
+          go version
+          echo "go-version=$(go version | sed 's#^.*go##;s# .*##')" >> $GITHUB_OUTPUT
+
       - name: Get Syncthing version
         id: get-version
         run: |
           version=$(go run build.go version)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Version: $version"
 
-          kind=stable
           if [[ $version == *-rc.[0-9] || $version == *-rc.[0-9][0-9] ]] ; then
             kind=candidate
           elif [[ $version == *-* ]] ; then
             kind=nightly
+          else
+            kind=stable
           fi
           echo "release-kind=$kind" >> "$GITHUB_OUTPUT"
-          echo "Release kind: $kind"
 
           generation=v1
           if [[ $version == v2.* ]] ; then
             generation=v2
           fi
           echo "release-generation=$generation" >> "$GITHUB_OUTPUT"
-          echo "Release generation: $generation"
-      - name: Get Go version
-        id: get-go
-        run: |
-          go version
-          echo "go-version=$(go version | sed 's#^.*go##;s# .*##')" >> $GITHUB_OUTPUT
+
+          cat <<EOF >>"$GITHUB_STEP_SUMMARY"
+          ## Version info
+          Version: $version
+          Release kind: $kind
+          Release generation: $generation
+          Go: ${{steps.get-go.outputs.go-version}}
+          EOF
 
   #
   # Tests for all platforms. Runs a matrix build on Windows, Linux and Mac,
