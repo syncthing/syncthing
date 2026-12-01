@@ -1421,3 +1421,57 @@ func startCopier(ctx context.Context, f *sendReceiveFolder, pullChan chan<- pull
 	})
 	return copyChan, wg
 }
+
+func TestPullBlocksDisabled(t *testing.T) {
+	m, f := setupSendReceiveFolder(t)
+	conn := addFakeConn(m, device1, f.ID)
+	f.PullBlocks = false
+	m.mut.Lock()
+	m.folderCfgs[f.ID] = f.FolderConfiguration
+	m.mut.Unlock()
+
+	// Scanning and serving local blocks must remain available.
+	contents := []byte("local contents")
+	writeFile(t, f.Filesystem(), "local", contents)
+	must(t, f.scanSubdirs(t.Context(), nil))
+	local, ok := m.testCurrentFolderFile(f.ID, "local")
+	if !ok {
+		t.Fatal("local file was not scanned")
+	}
+	response, err := m.Request(conn, &protocol.Request{Folder: f.ID, Name: "local", Size: len(contents), Hash: local.Blocks[0].Hash})
+	must(t, err)
+	defer response.Close()
+	if !bytes.Equal(response.Data(), contents) {
+		t.Fatal("incorrect local block contents")
+	}
+
+	// Make a remote file available and exercise the scheduled pull path.
+	remoteContents := []byte("remote contents")
+	conn.addFile("remote", 0o644, protocol.FileInfoTypeFile, remoteContents)
+	must(t, m.sdb.Update(f.ID, device1, conn.files))
+	select {
+	case <-f.initialScanFinished:
+	default:
+		close(f.initialScanFinished)
+	}
+	ok, err = f.folder.pull(t.Context())
+	must(t, err)
+	if !ok {
+		t.Fatal("disabled pulling should not schedule retries")
+	}
+	if conn.RequestCallCount() != 0 {
+		t.Fatal("requested blocks while pulling was disabled")
+	}
+	if _, err := f.Filesystem().Stat("remote"); !fs.IsNotExist(err) {
+		t.Fatalf("remote file should remain absent: %v", err)
+	}
+
+	// Re-enabling pulling must make the same pending file downloadable.
+	f.PullBlocks = true
+	_, err = f.folder.pull(t.Context())
+	must(t, err)
+	if conn.RequestCallCount() == 0 {
+		t.Fatal("no blocks requested after re-enabling pulling")
+	}
+	must(t, equalContents(f.Filesystem(), "remote", remoteContents))
+}

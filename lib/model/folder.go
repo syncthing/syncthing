@@ -422,6 +422,12 @@ func (f *folder) pull(ctx context.Context) (success bool, err error) {
 		return false, err
 	}
 
+	// When pulling blocks is disabled by config, exit early. Send-only folders don't pull blocks but still need to
+	// complete pulling to reconcile metadata without downloads; allow this to proceed.
+	if !f.PullBlocks && f.Type != config.FolderTypeSendOnly {
+		return true, nil
+	}
+
 	// If there is nothing to do, don't even enter sync-waiting state.
 	needCount, err := f.db.CountNeed(f.folderID, protocol.LocalDeviceID)
 	if err != nil {

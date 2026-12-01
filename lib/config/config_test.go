@@ -125,6 +125,7 @@ func TestDefaultValues(t *testing.T) {
 					MaxTotalSize:       4096,
 				},
 				BlockIndexing: true,
+				PullBlocks:    true,
 			},
 			Device: DeviceConfiguration{
 				Addresses:       []string{"dynamic"},
@@ -204,6 +205,7 @@ func TestDeviceConfig(t *testing.T) {
 					Entries:            []XattrFilterEntry{},
 				},
 				BlockIndexing: true,
+				PullBlocks:    true,
 			},
 		}
 
