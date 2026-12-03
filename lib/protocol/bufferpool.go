@@ -43,6 +43,7 @@ func (p *bufferPool) Get(size int) []byte {
 		if intf := p.pools[j].Get(); intf != nil {
 			p.hits[j].Add(1)
 			bs := *intf.(*[]byte)
+			clear(bs[:cap(bs)])
 			return bs[:size]
 		}
 	}
