@@ -507,8 +507,12 @@ func ipv6Identity(addr string) string {
 	return "IPv6 local multicast discovery on address " + addr
 }
 
-func p2pIdentity() string {
-	return "Peer-to-peer discovery"
+func p2pIdentity(queryOnly bool) string {
+	s := "Peer-to-peer discovery"
+	if queryOnly {
+		s += " (query only)"
+	}
+	return s
 }
 
 func http2EnabledTransport(t *http.Transport) *http.Transport {

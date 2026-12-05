@@ -52,11 +52,12 @@ type PeerToPeerDiscovery struct {
 	deviceID    protocol.DeviceID
 	addresses   AddressLister
 	evLogger    events.Logger
+	queryOnly   bool
 }
 
 var _ FinderService = (*PeerToPeerDiscovery)(nil)
 
-func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLogger events.Logger, kv db.KV, udp *registry.UDPReuseManager, listen []netip.AddrPort, bootstrap []string) (*PeerToPeerDiscovery, error) {
+func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLogger events.Logger, kv db.KV, udp *registry.UDPReuseManager, listen []netip.AddrPort, bootstrap []string, queryOnly bool) (*PeerToPeerDiscovery, error) {
 	privateKey, ok := cert.PrivateKey.(crypto.Signer)
 	if !ok {
 		return nil, errors.New("TLS private key must implement crypto.Signer")
@@ -73,7 +74,7 @@ func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLog
 			ListenAddresses:  listen,
 			BootstrapPeers:   bootstrap,
 			Identity:         identity,
-			ClientOnly:       build.IsAndroid || build.IsIOS,
+			ClientOnly:       build.IsAndroid || build.IsIOS || queryOnly,
 			ValueDatastore:   db.NewTyped(kv, "dht-values"),
 			RoutingDatastore: db.NewTyped(kv, "dht-routing"),
 		},
@@ -82,6 +83,7 @@ func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLog
 		deviceID:    protocol.NewDeviceID(cert.Certificate[0]),
 		addresses:   addresses,
 		evLogger:    evLogger,
+		queryOnly:   queryOnly,
 	}
 
 	s.setError(errors.New("not announced"))
@@ -123,7 +125,11 @@ func loadDHTIdentity(miscDB *db.Typed, now time.Time) ([]byte, error) {
 }
 
 func (s *PeerToPeerDiscovery) String() string {
-	return fmt.Sprintf("Peer-to-peer discovery (%s mode, %d peers)", s.Mode(), s.Peers())
+	extra := ""
+	if s.queryOnly {
+		extra = ", query only"
+	}
+	return fmt.Sprintf("Peer-to-peer discovery (%s mode, %d peers%s)", s.Mode(), s.Peers(), extra)
 }
 
 func (s *PeerToPeerDiscovery) Mode() string {
@@ -143,8 +149,9 @@ func (s *PeerToPeerDiscovery) Peers() int {
 }
 
 func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
-	slog.Debug("Starting")
-	defer slog.Debug("Stopping")
+	l := slog.With("bootstrap", s.options.BootstrapPeers, "queryOnly", s.queryOnly)
+	l.Debug("Starting")
+	defer l.Debug("Stopping")
 
 	rdht, err := dht.NewSyncthingDHT(s.options)
 	if err != nil {
@@ -161,8 +168,13 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 
-	eventSub := s.evLogger.Subscribe(events.ListenAddressesChanged)
-	defer eventSub.Unsubscribe()
+	var eventSub events.Subscription
+	var eventCh <-chan events.Event
+	if !s.queryOnly {
+		eventSub = s.evLogger.Subscribe(events.ListenAddressesChanged)
+		eventCh = eventSub.C()
+		defer eventSub.Unsubscribe()
+	}
 
 	var published []string
 	var next time.Time
@@ -171,7 +183,7 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 	connectFail := 0
 	for {
 		select {
-		case <-eventSub.C():
+		case <-eventCh:
 			if !addressChangePending {
 				// Coalesce listener updates without indefinitely postponing publication.
 				timer.Reset(2 * time.Second)
@@ -194,6 +206,13 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 
 			connectRetryDelay = time.Second
 			connectFail = 0
+
+			if s.queryOnly {
+				timer.Reset(p2pServeLoopTick)
+				s.setError(nil)
+				continue
+			}
+
 			addresses := s.announcementAddresses()
 			if time.Now().After(next) || !slices.Equal(addresses, published) {
 				err := s.Announce(ctx)

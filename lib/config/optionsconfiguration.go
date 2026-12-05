@@ -27,6 +27,7 @@ type OptionsConfiguration struct {
 	GlobalAnnEnabled              bool     `json:"globalAnnounceEnabled" xml:"globalAnnounceEnabled" default:"true"`
 	RawP2PDiscoveryBootstrapPeers []string `json:"p2pBootstrapPeers" xml:"p2pBootstrapPeer" default:"default"`
 	P2PDiscoveryEnabled           bool     `json:"p2pDiscoveryEnabled" xml:"p2pDiscoveryEnabled" default:"true"`
+	P2PDiscoveryQueryOnly         bool     `json:"p2pDiscoveryQueryOnly" xml:"p2pDiscoveryQueryOnly"`
 	LocalAnnEnabled               bool     `json:"localAnnounceEnabled" xml:"localAnnounceEnabled" default:"true"`
 	LocalAnnPort                  int      `json:"localAnnouncePort" xml:"localAnnouncePort" default:"21027"`
 	LocalAnnMCAddr                string   `json:"localAnnounceMCAddr" xml:"localAnnounceMCAddr" default:"[ff12::8384]:21027"`

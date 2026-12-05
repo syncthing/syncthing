@@ -218,7 +218,7 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 	}
 
 	if to.Options.P2PDiscoveryEnabled {
-		toIdentities[p2pIdentity()] = struct{}{}
+		toIdentities[p2pIdentity(to.Options.P2PDiscoveryQueryOnly)] = struct{}{}
 	}
 
 	// Remove things that we're not expected to have.
@@ -270,11 +270,11 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 	}
 
 	if to.Options.P2PDiscoveryEnabled {
-		ident := p2pIdentity()
+		ident := p2pIdentity(to.Options.P2PDiscoveryQueryOnly)
 		if _, ok := m.finders[ident]; !ok {
 			listenAddresses := p2pQUICListenAddresses(to.Options.ListenAddresses())
 			bootstrapPeers := to.Options.P2PDiscoveryBootstrapPeers()
-			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, m.registry.UDP, listenAddresses, bootstrapPeers)
+			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, m.registry.UDP, listenAddresses, bootstrapPeers, to.Options.P2PDiscoveryQueryOnly)
 			if err != nil {
 				slog.Warn("Failed to initialize peer-to-peer discovery", slogutil.Error(err))
 			} else {
@@ -292,13 +292,14 @@ func (m *manager) P2PStats() P2PStats {
 	m.mut.RLock()
 	defer m.mut.RUnlock()
 
-	p2p, ok := m.finders[p2pIdentity()].Finder.(*PeerToPeerDiscovery)
-	if !ok {
-		return P2PStats{}
+	for _, f := range m.finders {
+		if p2p, ok := f.Finder.(*PeerToPeerDiscovery); ok {
+			return P2PStats{
+				Mode:  p2p.Mode(),
+				Peers: p2p.Peers(),
+			}
+		}
 	}
 
-	return P2PStats{
-		Mode:  p2p.Mode(),
-		Peers: p2p.Peers(),
-	}
+	return P2PStats{}
 }
