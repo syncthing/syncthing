@@ -37,6 +37,7 @@ const (
 	p2pIdentityKey      = "dht-identity"
 	p2pIdentityLifetime = 7 * 24 * time.Hour
 	p2pServeLoopTick    = time.Minute
+	p2pShutdownTimeout  = 5 * time.Second
 )
 
 var errNotRunning = errors.New("not running")
@@ -145,15 +146,17 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 	slog.Debug("Starting")
 	defer slog.Debug("Stopping")
 
-	defer s.setError(errors.New("not running"))
-
 	rdht, err := dht.NewSyncthingDHT(s.options)
 	if err != nil {
+		s.setError(errNotRunning)
 		return err
 	}
-	defer rdht.Close()
-
 	s.dht.Store(rdht)
+	defer func() {
+		s.dht.Store(nil)
+		s.setError(errNotRunning)
+		closePeerToPeerDHT(rdht.Close, p2pShutdownTimeout)
+	}()
 
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -177,20 +180,22 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 
 		case <-timer.C:
 			addressChangePending = false
-			addresses := s.announcementAddresses()
-
-			switch {
-			case !rdht.Connected():
+			if !rdht.Connected() {
 				slog.Debug("Not connected")
 				s.setError(errors.New("no discovery DHT peers"))
-				timer.Reset(connectRetryDelay)
-				connectRetryDelay = min(connectRetryDelay*2, announceErrorRetryInterval)
 				connectFail++
 				if connectFail > 10 {
 					return nil // restart
 				}
+				timer.Reset(connectRetryDelay)
+				connectRetryDelay = min(connectRetryDelay*2, announceErrorRetryInterval)
+				continue
+			}
 
-			case time.Now().After(next), !slices.Equal(addresses, published):
+			connectRetryDelay = time.Second
+			connectFail = 0
+			addresses := s.announcementAddresses()
+			if time.Now().After(next) || !slices.Equal(addresses, published) {
 				err := s.Announce(ctx)
 				s.setError(err)
 				if err == nil {
@@ -201,17 +206,32 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 					next = time.Now().Add(announceErrorRetryInterval)
 					slog.Debug("Failed to announce", "error", err, "next", next)
 				}
-				timer.Reset(min(time.Until(next), p2pServeLoopTick))
-				connectRetryDelay = time.Second
-				connectFail = 0
-
-			default:
-				timer.Reset(time.Until(next))
 			}
+			timer.Reset(min(time.Until(next), p2pServeLoopTick))
 
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+}
+
+func closePeerToPeerDHT(closeDHT func() error, timeout time.Duration) {
+	// libp2p host shutdown can block without a deadline. Let the supervisor
+	// restart discovery if shutdown stalls.
+	done := make(chan error, 1)
+	go func() {
+		done <- closeDHT()
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			slog.Warn("Closing peer-to-peer discovery", "error", err)
+		}
+	case <-timer.C:
+		slog.Warn("Timed out closing peer-to-peer discovery")
 	}
 }
 
