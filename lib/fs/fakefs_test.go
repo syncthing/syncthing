@@ -25,9 +25,15 @@ func TestFakeFS(t *testing.T) {
 	// Test some basic aspects of the fakeFS
 
 	fs := newFakeFilesystem("/foo/bar/baz")
+	t.Cleanup(func() {
+		if err := cleanup(fs); err != nil {
+			t.Error(err)
+		}
+	})
 
 	// MkdirAll
 	err := fs.MkdirAll("dira/dirb", 0o755)
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -924,4 +930,24 @@ func cleanup(fs Filesystem) error {
 	}
 
 	return nil
+}
+
+func TestFakeFSRemoveAllRoot(t *testing.T) {
+	fs := newFakeFilesystem("/removeallroot")
+	for _, root := range []string{".",
+		"/"} {
+		if err := fs.MkdirAll("dira/dirb/dirc", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := fs.RemoveAll(root); err != nil {
+			t.Fatal(err)
+		}
+		names, err := fs.DirNames("/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(names) != 0 {
+			t.Fatalf("RemoveAll(%q) left entries: %v", root, names)
+		}
+	}
 }

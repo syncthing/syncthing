@@ -560,6 +560,12 @@ func (fs *fakeFS) RemoveAll(name string) error {
 	fs.counters.RemoveAll++
 	time.Sleep(fs.latency)
 
+	name = filepath.ToSlash(filepath.Clean(name))
+	if name == "." || name == "/" {
+		clear(fs.root.children)
+		return nil
+	}
+
 	if fs.insens {
 		name = UnicodeLowercaseNormalized(name)
 	}
