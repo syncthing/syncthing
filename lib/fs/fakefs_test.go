@@ -29,7 +29,6 @@ func TestFakeFS(t *testing.T) {
 		if err := cleanup(fs); err != nil {
 			t.Error(err)
 		}
-
 	})
 
 	// MkdirAll
