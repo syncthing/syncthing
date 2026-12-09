@@ -8,6 +8,45 @@ package config
 
 import "testing"
 
+func TestMigrateBlockPulling(t *testing.T) {
+	cases := []struct {
+		name    string
+		version int
+		enabled bool
+	}{
+		{name: "enable on upgrade", version: 52, enabled: true},
+		{name: "preserve disabled setting", version: 53, enabled: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Configuration{
+				Version: tc.version,
+				Folders: []FolderConfiguration{
+					{ID: "disabled", BlockPulling: false},
+					{ID: "enabled", BlockPulling: true},
+				},
+				Defaults: Defaults{Folder: FolderConfiguration{BlockPulling: false}},
+			}
+			migrationsMut.Lock()
+			migrations.apply(&cfg)
+			migrationsMut.Unlock()
+
+			if cfg.Version != CurrentVersion {
+				t.Errorf("unexpected config version: %d != %d", cfg.Version, CurrentVersion)
+			}
+			if cfg.Folders[0].BlockPulling != tc.enabled {
+				t.Errorf("unexpected BlockPulling: %v != %v", cfg.Folders[0].BlockPulling, tc.enabled)
+			}
+			if !cfg.Folders[1].BlockPulling {
+				t.Error("block pulling disabled for previously enabled folder")
+			}
+			if cfg.Defaults.Folder.BlockPulling != tc.enabled {
+				t.Errorf("unexpected default BlockPulling: %v != %v", cfg.Defaults.Folder.BlockPulling, tc.enabled)
+			}
+		})
+	}
+}
+
 func TestMigrateCrashReporting(t *testing.T) {
 	// When migrating from pre-crash-reporting configs, crash reporting is
 	// enabled if global discovery is enabled or if usage reporting is
