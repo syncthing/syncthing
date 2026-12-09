@@ -219,15 +219,8 @@ func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bo
 	}
 
 	if to.Options.P2PDiscoveryEnabled {
-		identity := p2pIdentity(to.Options.P2PDiscoveryQueryOnly)
+		identity := p2pIdentity(to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled)
 		toIdentities[identity] = struct{}{}
-		if from.Options.NATEnabled != to.Options.NATEnabled ||
-			!slices.Equal(from.Options.RawListenAddresses, to.Options.RawListenAddresses) ||
-			!slices.Equal(from.Options.RawP2PDiscoveryBootstrapPeers, to.Options.RawP2PDiscoveryBootstrapPeers) {
-			if _, ok := m.finders[identity]; ok {
-				m.removeLocked(identity)
-			}
-		}
 	}
 
 	// Remove things that we're not expected to have.
@@ -279,7 +272,7 @@ func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bo
 	}
 
 	if to.Options.P2PDiscoveryEnabled {
-		ident := p2pIdentity(to.Options.P2PDiscoveryQueryOnly)
+		ident := p2pIdentity(to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled)
 		if _, ok := m.finders[ident]; !ok {
 			listenAddresses := []netip.AddrPort{netip.MustParseAddrPort("[::]:0"), netip.MustParseAddrPort("0.0.0.0:0")}
 			bootstrapPeers := to.Options.P2PDiscoveryBootstrapPeers()

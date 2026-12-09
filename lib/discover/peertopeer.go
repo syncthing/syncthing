@@ -326,10 +326,13 @@ func (s *PeerToPeerDiscovery) Cache() map[protocol.DeviceID]CacheEntry {
 	return nil
 }
 
-func p2pIdentity(queryOnly bool) string {
+func p2pIdentity(queryOnly, natEnabled bool) string {
 	s := "Peer-to-peer discovery"
 	if queryOnly {
 		s += " (query only)"
+	}
+	if !natEnabled {
+		s += " without NAT"
 	}
 	return s
 }
