@@ -50,6 +50,16 @@ func TestNamespacedKeyValues(t *testing.T) {
 		}
 	}
 
+	if count, err := n.Count(); err != nil || count != len(want) {
+		t.Errorf("Count() = %d, %v, want %d, nil", count, err, len(want))
+	}
+	if count, err := ldb.PrefixCount(""); err != nil || count != len(want)+2 {
+		t.Errorf("PrefixCount(\"\") = %d, %v, want %d, nil", count, err, len(want)+2)
+	}
+	if count, err := ldb.PrefixCount("missing/"); err != nil || count != 0 {
+		t.Errorf("PrefixCount for missing namespace = %d, %v, want 0, nil", count, err)
+	}
+
 	got := make(map[string]string)
 	it, errFn := n.KeyValues()
 	for kv := range it {

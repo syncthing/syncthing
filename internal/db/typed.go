@@ -147,6 +147,12 @@ func (n *Typed) KeyValues() (iter.Seq[KeyValue], func() error) {
 	})
 }
 
+// Count returns the number of values in the namespace
+func (n *Typed) Count() (int, error) {
+	prefix := n.prefixedKey("")
+	return n.db.PrefixCount(prefix)
+}
+
 func (n *Typed) prefixedKey(key string) string {
 	return n.prefix + "/" + key
 }

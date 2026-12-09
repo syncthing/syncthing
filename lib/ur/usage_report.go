@@ -198,6 +198,7 @@ func (s *Service) reportData(ctx context.Context, urVersion int, preview bool) (
 		stats := s.discovery.P2PStats()
 		report.Announce.PeerToPeerMode = stats.Mode
 		report.Announce.PeerToPeerPeers = stats.Peers
+		report.Announce.PeerToPeerValues = stats.Values
 	}
 	for _, addr := range opts.RawGlobalAnnServers {
 		if addr == "default" || addr == "default-v4" || addr == "default-v6" {

@@ -43,8 +43,9 @@ type Manager interface {
 }
 
 type P2PStats struct {
-	Mode  string
-	Peers int
+	Mode   string
+	Peers  int
+	Values int
 }
 
 const (
@@ -297,8 +298,9 @@ func (m *manager) P2PStats() P2PStats {
 	for _, f := range m.finders {
 		if p2p, ok := f.Finder.(*PeerToPeerDiscovery); ok {
 			return P2PStats{
-				Mode:  p2p.Mode(),
-				Peers: p2p.Peers(),
+				Mode:   p2p.Mode(),
+				Peers:  p2p.NumPeers(),
+				Values: p2p.NumValues(),
 			}
 		}
 	}

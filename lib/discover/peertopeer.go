@@ -126,7 +126,7 @@ func (s *PeerToPeerDiscovery) String() string {
 	if s.queryOnly {
 		extra = ", query only"
 	}
-	return fmt.Sprintf("Peer-to-peer discovery (%s mode, %d peers%s)", s.Mode(), s.Peers(), extra)
+	return fmt.Sprintf("Peer-to-peer discovery (%s mode, %d peers%s)", s.Mode(), s.NumPeers(), extra)
 }
 
 func (s *PeerToPeerDiscovery) Mode() string {
@@ -137,12 +137,20 @@ func (s *PeerToPeerDiscovery) Mode() string {
 	return dht.Mode()
 }
 
-func (s *PeerToPeerDiscovery) Peers() int {
+func (s *PeerToPeerDiscovery) NumPeers() int {
 	dht := s.dht.Load()
 	if dht == nil {
 		return 0
 	}
 	return dht.Peers()
+}
+
+func (s *PeerToPeerDiscovery) NumValues() int {
+	dht := s.dht.Load()
+	if dht == nil {
+		return 0
+	}
+	return dht.Values()
 }
 
 func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {

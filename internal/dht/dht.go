@@ -114,8 +114,9 @@ type Options struct {
 }
 
 type DHT struct {
-	host host.Host
-	ipfs *kad.IpfsDHT
+	host   host.Host
+	ipfs   *kad.IpfsDHT
+	values *db.Typed
 }
 
 func NewSyncthingDHT(options Options) (*DHT, error) {
@@ -297,8 +298,9 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	}
 
 	return &DHT{
-		host: h,
-		ipfs: d,
+		host:   h,
+		ipfs:   d,
+		values: options.ValueDatastore,
 	}, nil
 }
 
@@ -320,6 +322,11 @@ func (s *DHT) Mode() string {
 
 func (s *DHT) Peers() int {
 	return s.ipfs.RoutingTable().Size()
+}
+
+func (s *DHT) Values() int {
+	v, _ := s.values.Count()
+	return v
 }
 
 func (s *DHT) Addrs() []string {
