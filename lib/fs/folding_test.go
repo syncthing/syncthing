@@ -34,6 +34,10 @@ var caseCases = [][2]string{
 	// with this... From what I understand most operating systems don't
 	// get this right anyway.
 	{"İI", "ii"},
+	// The decomposed form of İ (I + U+0307 COMBINING DOT ABOVE), as used
+	// on macOS, must fold to the same result as the precomposed form.
+	{"I\xCC\x87I", "ii"},
+	{"I\xCC\x87kinci", "ikinci"},
 	// Arabic doesn't do case folding.
 	{"العَرَبِيَّة", "العَرَبِيَّة"},
 	// Neither does Hebrew.
