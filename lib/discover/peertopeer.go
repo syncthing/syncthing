@@ -196,6 +196,9 @@ func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {
 			}
 
 		case <-timer.C:
+			metricPeerToPeerValues.Set(float64(rdht.NumValues()))
+			metricPeerToPeerPeers.Set(float64(rdht.NumPeers()))
+
 			addressChangePending = false
 			if !rdht.Connected() {
 				slog.Debug("Not connected")
