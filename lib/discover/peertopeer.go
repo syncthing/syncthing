@@ -325,3 +325,11 @@ func (s *PeerToPeerDiscovery) Cache() map[protocol.DeviceID]CacheEntry {
 	// no internal caching
 	return nil
 }
+
+func p2pIdentity(queryOnly bool) string {
+	s := "Peer-to-peer discovery"
+	if queryOnly {
+		s += " (query only)"
+	}
+	return s
+}
