@@ -142,7 +142,7 @@ func (s *PeerToPeerDiscovery) NumPeers() int {
 	if dht == nil {
 		return 0
 	}
-	return dht.Peers()
+	return dht.NumPeers()
 }
 
 func (s *PeerToPeerDiscovery) NumValues() int {
@@ -150,7 +150,7 @@ func (s *PeerToPeerDiscovery) NumValues() int {
 	if dht == nil {
 		return 0
 	}
-	return dht.Values()
+	return dht.NumValues()
 }
 
 func (s *PeerToPeerDiscovery) Serve(ctx context.Context) error {

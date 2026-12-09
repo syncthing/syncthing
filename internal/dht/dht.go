@@ -320,11 +320,11 @@ func (s *DHT) Mode() string {
 	return "client"
 }
 
-func (s *DHT) Peers() int {
+func (s *DHT) NumPeers() int {
 	return s.ipfs.RoutingTable().Size()
 }
 
-func (s *DHT) Values() int {
+func (s *DHT) NumValues() int {
 	v, _ := s.values.Count()
 	return v
 }
