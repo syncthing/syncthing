@@ -19,7 +19,6 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,8 +26,6 @@ import (
 	"github.com/syncthing/syncthing/internal/db"
 	"github.com/syncthing/syncthing/internal/dht"
 	"github.com/syncthing/syncthing/lib/build"
-	"github.com/syncthing/syncthing/lib/config"
-	"github.com/syncthing/syncthing/lib/connections/registry"
 	"github.com/syncthing/syncthing/lib/events"
 	"github.com/syncthing/syncthing/lib/protocol"
 )
@@ -57,7 +54,7 @@ type PeerToPeerDiscovery struct {
 
 var _ FinderService = (*PeerToPeerDiscovery)(nil)
 
-func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLogger events.Logger, kv db.KV, udp *registry.UDPReuseManager, listen []netip.AddrPort, bootstrap []string, queryOnly bool) (*PeerToPeerDiscovery, error) {
+func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLogger events.Logger, kv db.KV, listen []netip.AddrPort, bootstrap []string, queryOnly, natEnabled bool) (*PeerToPeerDiscovery, error) {
 	privateKey, ok := cert.PrivateKey.(crypto.Signer)
 	if !ok {
 		return nil, errors.New("TLS private key must implement crypto.Signer")
@@ -70,7 +67,7 @@ func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLog
 
 	s := &PeerToPeerDiscovery{
 		options: dht.Options{
-			UDP:              udp,
+			NATPortMap:       natEnabled && !queryOnly,
 			ListenAddresses:  listen,
 			BootstrapPeers:   bootstrap,
 			Identity:         identity,
@@ -327,42 +324,4 @@ func (s *PeerToPeerDiscovery) Lookup(ctx context.Context, deviceID protocol.Devi
 func (s *PeerToPeerDiscovery) Cache() map[protocol.DeviceID]CacheEntry {
 	// no internal caching
 	return nil
-}
-
-func p2pQUICListenAddresses(addresses []string) []netip.AddrPort {
-	var result []netip.AddrPort
-	for _, address := range addresses {
-		u, err := url.Parse(address)
-		if err != nil || (u.Scheme != "quic" && u.Scheme != "quic4" && u.Scheme != "quic6") {
-			continue
-		}
-		port := u.Port()
-		if port == "" {
-			port = strconv.Itoa(config.DefaultQUICPort)
-		}
-		network := "udp"
-		if u.Scheme == "quic4" {
-			network = "udp4"
-		}
-		if u.Scheme == "quic6" {
-			network = "udp6"
-		}
-		addr, err := net.ResolveUDPAddr(network, net.JoinHostPort(u.Hostname(), port))
-		if err != nil || addr.Port == 0 {
-			continue
-		}
-		if addr.IP == nil {
-			addr.IP = net.IPv4zero
-			if network == "udp6" {
-				addr.IP = net.IPv6zero
-			}
-		}
-		if network == "udp" && addr.IP.IsUnspecified() {
-			result = append(result, netip.AddrPortFrom(netip.IPv6Unspecified(), addr.AddrPort().Port()))
-			addr.IP = net.IPv4zero
-		}
-		local := addr.AddrPort()
-		result = append(result, netip.AddrPortFrom(local.Addr().Unmap(), local.Port()))
-	}
-	return result
 }

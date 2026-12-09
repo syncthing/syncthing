@@ -848,7 +848,7 @@ func (s *service) CommitConfiguration(from, to config.Configuration) bool {
 
 	s.listenersMut.Lock()
 	seen := make(map[string]struct{})
-	for _, addr := range expandListenAddresses(to.Options.ListenAddresses()) {
+	for _, addr := range to.Options.ListenAddresses() {
 		if addr == "" {
 			// We can get an empty address if there is an empty listener
 			// element in the config, indicating no listeners should be
@@ -902,32 +902,6 @@ func (s *service) CommitConfiguration(from, to config.Configuration) bool {
 	s.listenersMut.Unlock()
 
 	return true
-}
-
-// expandListenAddresses gives wildcard QUIC listeners one independently
-// supervised listener per address family, as required by the shared UDP manager.
-func expandListenAddresses(addresses []string) []string {
-	var expanded []string
-	for _, addr := range addresses {
-		uri, err := url.Parse(addr)
-		if err != nil || uri.String() != addr || uri.Scheme != "quic" {
-			expanded = append(expanded, addr)
-			continue
-		}
-		ip := net.ParseIP(uri.Hostname())
-		if uri.Hostname() != "" && (ip == nil || !ip.IsUnspecified()) {
-			expanded = append(expanded, addr)
-			continue
-		}
-		uri = fixupPort(uri, config.DefaultQUICPort)
-		uri.Scheme = "quic4"
-		uri.Host = net.JoinHostPort("0.0.0.0", uri.Port())
-		expanded = append(expanded, uri.String())
-		uri.Scheme = "quic6"
-		uri.Host = net.JoinHostPort("::", uri.Port())
-		expanded = append(expanded, uri.String())
-	}
-	return expanded
 }
 
 func (s *service) checkAndSignalConnectLoopOnUpdatedDevices(from, to config.Configuration) {

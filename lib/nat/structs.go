@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -58,11 +57,10 @@ func (m *Mapping) clearAddresses() {
 
 func (m *Mapping) notify() {
 	m.mut.RLock()
-	subscribers := slices.Clone(m.subscribers)
-	m.mut.RUnlock()
-	for _, subscriber := range subscribers {
+	for _, subscriber := range m.subscribers {
 		subscriber()
 	}
+	m.mut.RUnlock()
 }
 
 func (m *Mapping) Protocol() Protocol {

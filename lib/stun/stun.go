@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/ccding/go-stun/stun"
@@ -85,6 +86,7 @@ func New(cfg config.Wrapper, subscriber Subscriber, conn net.PacketConn) *Servic
 
 func (s *Service) Serve(ctx context.Context) error {
 	defer func() {
+		s.observeExternalIP(nil)
 		s.setNATType(NATUnknown)
 		s.setExternalAddress(nil, "")
 	}()
@@ -100,8 +102,7 @@ func (s *Service) Serve(ctx context.Context) error {
 		}
 
 		if s.cfg.Options().IsStunDisabled() {
-			s.setNATType(NATUnknown)
-			s.setExternalAddress(nil, "")
+			s.observeExternalIP(nil)
 			timer.Reset(time.Second)
 			continue
 		}
@@ -125,6 +126,7 @@ func (s *Service) Serve(ctx context.Context) error {
 			// Are we disabled?
 			if s.cfg.Options().IsStunDisabled() {
 				slog.InfoContext(ctx, "STUN disabled")
+				s.observeExternalIP(nil)
 				s.setNATType(NATUnknown)
 				s.setExternalAddress(nil, "")
 				goto disabled
@@ -172,11 +174,9 @@ func (s *Service) runStunForServer(ctx context.Context, addr string) error {
 		return fmt.Errorf("%s: bad result: %v", addr, natType)
 	}
 
+	s.observeExternalIP(extAddr)
 	s.setNATType(natType)
 	l.Debugf("%s detected NAT type: %s via %s", s, natType, addr)
-	// Even an unpunchable NAT reveals our public IP. Listeners can combine it
-	// with their local ports in case a manual port forwarding rule exists.
-	s.setExternalAddress(extAddr, addr)
 
 	// We can't punch through this one, so no point doing keepalives
 	// and such, just let the caller check the nat type and work it out themselves.
@@ -185,6 +185,7 @@ func (s *Service) runStunForServer(ctx context.Context, addr string) error {
 		return errNotPunchable
 	}
 
+	s.setExternalAddress(extAddr, addr)
 	return s.stunKeepAlive(ctx, addr, extAddr)
 }
 
@@ -196,6 +197,7 @@ func (s *Service) stunKeepAlive(ctx context.Context, addr string, extAddr *Host)
 
 	var ourLastWrite time.Time
 	for {
+		s.observeExternalIP(extAddr)
 		if areDifferent(s.addr, extAddr) {
 			// If the port has changed (addresses are not equal but the hosts are equal),
 			// we're probably spending too much time between keepalives, reduce the sleep.
@@ -252,6 +254,18 @@ func (s *Service) stunKeepAlive(ctx context.Context, addr string, extAddr *Host)
 	}
 }
 
+func (s *Service) observeExternalIP(addr *Host) {
+	observer, ok := s.subscriber.(interface{ OnExternalIPObserved(netip.Addr) })
+	if !ok {
+		return
+	}
+	var ip netip.Addr
+	if addr != nil {
+		ip, _ = netip.ParseAddr(addr.IP())
+	}
+	observer.OnExternalIPObserved(ip)
+}
+
 func (s *Service) setNATType(natType NATType) {
 	if natType != s.natType {
 		l.Debugf("Notifying %s of NAT type change: %s", s.subscriber, natType)
@@ -273,12 +287,7 @@ func (s *Service) String() string {
 }
 
 func (s *Service) isCurrentNATTypePunchable() bool {
-	return IsNATTypePunchable(s.natType)
-}
-
-// IsNATTypePunchable reports whether a STUN mapping can be used to punch through NAT.
-func IsNATTypePunchable(natType NATType) bool {
-	return natType == NATNone || natType == NATPortRestricted || natType == NATRestricted || natType == NATFull || natType == NATSymmetricUDPFirewall
+	return s.natType == NATNone || s.natType == NATPortRestricted || s.natType == NATRestricted || s.natType == NATFull || s.natType == NATSymmetricUDPFirewall
 }
 
 func areDifferent(first, second *Host) bool {

@@ -27,7 +27,6 @@ import (
 	record "github.com/libp2p/go-libp2p-record"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
-	"github.com/syncthing/syncthing/lib/connections/registry"
 	"github.com/syncthing/syncthing/lib/protocol"
 	"github.com/syncthing/syncthing/lib/tlsutil"
 	"google.golang.org/protobuf/proto"
@@ -157,8 +156,6 @@ func TestAnnounceLookup(t *testing.T) {
 	// Create a new DHT instance
 	newDHT := func(options Options) *DHT {
 		t.Helper()
-		options.UDP = registry.NewUDPReuseManager()
-		t.Cleanup(func() { options.UDP.QUICReuse().Close() })
 		instance, err := NewSyncthingDHT(options)
 		if err != nil {
 			t.Fatal(err)

@@ -39,7 +39,7 @@ import (
 
 	"github.com/syncthing/syncthing/internal/db"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
-	"github.com/syncthing/syncthing/lib/connections/registry"
+	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/protocol"
 	"github.com/syncthing/syncthing/lib/rand"
 )
@@ -75,8 +75,8 @@ func Lookup(ctx context.Context, deviceID protocol.DeviceID, bootstrapPeers []st
 }
 
 type Options struct {
-	// UDPReuseManager for sharing an UDP socket with BEP QUIC connections
-	UDP *registry.UDPReuseManager
+	// NATPortMap allows libp2p to map its own UDP listener ports.
+	NATPortMap bool
 
 	// Listen addresses for incoming QUIC connections; required for server
 	// mode
@@ -128,9 +128,6 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 	if options.ForceServer && options.ClientOnly {
 		return nil, errors.New("client only or forced server, pick one")
 	}
-	if options.UDP == nil {
-		options.UDP = registry.NewUDPReuseManager()
-	}
 	peers := make([]peer.AddrInfo, 0, len(options.BootstrapPeers))
 	peerIndices := make(map[peer.ID]int)
 	for _, address := range options.BootstrapPeers {
@@ -150,8 +147,11 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 		libp2p.DisableRelay(),
 		libp2p.EnableNATService(),
 		libp2p.Transport(quic.NewTransport),
-		libp2p.QUICReuse(options.UDP.QUICReuse),
 		libp2p.SwarmOpts(swarm.WithUDPBlackHoleSuccessCounter(nil)),
+	}
+
+	if options.NATPortMap && len(options.ListenAddresses) > 0 {
+		hostOptions = append(hostOptions, libp2p.NATPortMap())
 	}
 
 	var listen []ma.Multiaddr
@@ -161,6 +161,7 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 			return nil, err
 		}
 		listen = append(listen, addr)
+		slog.Debug("Listen port for libp2p", slogutil.Address(addr))
 	}
 	if len(listen) == 0 {
 		hostOptions = append(hostOptions, libp2p.NoListenAddrs)
@@ -180,21 +181,7 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 		hostOptions = append(hostOptions, libp2p.Identity(key))
 	}
 
-	if len(options.AdvertiseAddresses) == 0 {
-		// For each listen address, try to look up external addresses (port
-		// mappings, STUN, ...) and add those to the set of advertised
-		// listen addresses.
-		hostOptions = append(hostOptions, libp2p.AddrsFactory(func(addresses []ma.Multiaddr) []ma.Multiaddr {
-			addresses = slices.Clone(addresses)
-			for _, address := range options.UDP.ExternalAddresses(options.ListenAddresses...) {
-				if mapped, err := quicreuse.ToQuicMultiaddr(net.UDPAddrFromAddrPort(address), quicgo.Version1); err == nil {
-					addresses = append(addresses, mapped)
-				}
-			}
-			return ma.Unique(addresses)
-		}))
-	} else {
-		// Use the defined set of advertised addresses
+	if len(options.AdvertiseAddresses) > 0 {
 		var advertised []ma.Multiaddr
 		for _, address := range options.AdvertiseAddresses {
 			a, err := ma.NewMultiaddr(address)

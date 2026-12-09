@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -47,7 +48,7 @@ type P2PStats struct {
 }
 
 const (
-	globalCacheTime    = 15 * time.Minute
+	globalCacheTime    = 5 * time.Minute
 	globalNegCacheTime = time.Minute // usually overridden by the servers
 
 	p2pCacheTime    = 15 * time.Minute
@@ -202,7 +203,7 @@ func (m *manager) Cache() map[protocol.DeviceID]CacheEntry {
 	return res
 }
 
-func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool) {
+func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bool) {
 	m.mut.Lock()
 	defer m.mut.Unlock()
 	toIdentities := make(map[string]struct{})
@@ -218,7 +219,15 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 	}
 
 	if to.Options.P2PDiscoveryEnabled {
-		toIdentities[p2pIdentity(to.Options.P2PDiscoveryQueryOnly)] = struct{}{}
+		identity := p2pIdentity(to.Options.P2PDiscoveryQueryOnly)
+		toIdentities[identity] = struct{}{}
+		if from.Options.NATEnabled != to.Options.NATEnabled ||
+			!slices.Equal(from.Options.RawListenAddresses, to.Options.RawListenAddresses) ||
+			!slices.Equal(from.Options.RawP2PDiscoveryBootstrapPeers, to.Options.RawP2PDiscoveryBootstrapPeers) {
+			if _, ok := m.finders[identity]; ok {
+				m.removeLocked(identity)
+			}
+		}
 	}
 
 	// Remove things that we're not expected to have.
@@ -272,9 +281,9 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 	if to.Options.P2PDiscoveryEnabled {
 		ident := p2pIdentity(to.Options.P2PDiscoveryQueryOnly)
 		if _, ok := m.finders[ident]; !ok {
-			listenAddresses := p2pQUICListenAddresses(to.Options.ListenAddresses())
+			listenAddresses := []netip.AddrPort{netip.MustParseAddrPort("[::]:0"), netip.MustParseAddrPort("0.0.0.0:0")}
 			bootstrapPeers := to.Options.P2PDiscoveryBootstrapPeers()
-			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, m.registry.UDP, listenAddresses, bootstrapPeers, to.Options.P2PDiscoveryQueryOnly)
+			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, listenAddresses, bootstrapPeers, to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled)
 			if err != nil {
 				slog.Warn("Failed to initialize peer-to-peer discovery", slogutil.Error(err))
 			} else {
