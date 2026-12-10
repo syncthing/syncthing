@@ -26,11 +26,11 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if err := os.RemoveAll(testDir); err != nil {
-		panic(err)
+	paths := filepath.SplitList(os.Getenv("STFSTESTPATH"))
+	if len(paths) == 0 {
+		paths = []string{"."}
 	}
-
-	dir, err := filepath.Abs(".")
+	dir, err := filepath.Abs(paths[0])
 	if err != nil {
 		panic("Cannot get absolute path to working dir")
 	}
@@ -45,6 +45,10 @@ func TestMain(m *testing.M) {
 		testDirAbs = longFilenameSupport(testDirAbs)
 	}
 
+	if err := os.RemoveAll(testDirAbs); err != nil {
+		panic(err)
+	}
+
 	testFs = NewFilesystem(FilesystemTypeBasic, testDirAbs)
 
 	backendBuffer = 10
@@ -52,7 +56,7 @@ func TestMain(m *testing.M) {
 	exitCode := m.Run()
 
 	backendBuffer = 500
-	os.RemoveAll(testDir)
+	_ = os.RemoveAll(testDirAbs)
 
 	os.Exit(exitCode)
 }
