@@ -10,6 +10,7 @@ package fs
 
 import (
 	"errors"
+	"fmt"
 	"math/bits"
 	"os"
 	"path/filepath"
@@ -92,7 +93,12 @@ func (f *BasicFilesystem) Lchown(name, uid, gid string) error {
 		return err
 	}
 
-	hdl, err := windows.Open(name, windows.O_WRONLY, 0)
+	hdl, err := windows.CreateFile(
+		windows.StringToUTF16Ptr(name),
+		windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		nil, windows.OPEN_EXISTING, 0, 0,
+	)
 	if err != nil {
 		return err
 	}
@@ -107,14 +113,16 @@ func (f *BasicFilesystem) Lchown(name, uid, gid string) error {
 	var ownerSID, groupSID *windows.SID
 	if uid != "" {
 		ownerSID, err = windows.StringToSid(uid)
-		if err == nil {
-			si |= windows.OWNER_SECURITY_INFORMATION
+		if err != nil {
+			return fmt.Errorf("invalid user sid: %q: %v", uid, err)
 		}
+		si |= windows.OWNER_SECURITY_INFORMATION
 	} else if gid != "" {
-		groupSID, err = windows.StringToSid(uid)
-		if err == nil {
-			si |= windows.GROUP_SECURITY_INFORMATION
+		groupSID, err = windows.StringToSid(gid)
+		if err != nil {
+			return fmt.Errorf("invalid group sid: %q: %v", gid, err)
 		}
+		si |= windows.GROUP_SECURITY_INFORMATION
 	} else {
 		return errors.New("neither uid nor gid specified")
 	}
