@@ -26,18 +26,18 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	paths := filepath.SplitList(os.Getenv("STFSTESTPATH"))
-	if len(paths) == 0 {
-		paths = []string{"."}
+	testPath := strings.TrimSpace(os.Getenv("STFSTESTPATH"))
+	if testPath == "" {
+		testPath = "."
 	}
-	dir, err := filepath.Abs(paths[0])
+	dir, err := filepath.Abs(testPath)
 	if err != nil {
-		panic("Cannot get absolute path to working dir")
+		panic("Cannot get absolute path to " + testPath)
 	}
 
 	dir, err = evalSymlinks(dir)
 	if err != nil {
-		panic("Cannot get real path to working dir")
+		panic("Cannot get real path to " + testPath)
 	}
 
 	testDirAbs = filepath.Join(dir, testDir)
