@@ -63,6 +63,9 @@ func toLowerASCII(s string) string {
 }
 
 func toLowerUnicode(s string) string {
+	// Compose first, so that canonically equivalent inputs (e.g. NFC "\u0130"
+	// and NFD "I\u0307") fold to the same result.
+	s = norm.NFC.String(s)
 	i := firstCaseChange(s)
 	if i == -1 {
 		return norm.NFC.String(s)

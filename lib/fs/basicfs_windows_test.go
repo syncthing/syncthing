@@ -9,6 +9,7 @@
 package fs
 
 import (
+	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,4 +222,49 @@ func TestRemoveWindowsDirIcon(t *testing.T) {
 	if err := fs.Remove(relativePath); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestLchown(t *testing.T) {
+	fs, dir := setup(t)
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	token := windows.GetCurrentProcessToken()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := user.User.Sid.String()
+
+	t.Run("uid", func(t *testing.T) {
+		if err := fs.Lchown("file", uid, ""); err != nil {
+			t.Fatal(err)
+		}
+		sd, err := windows.GetNamedSecurityInfo(path,
+			windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner, _, err := sd.Owner()
+		if err != nil || owner.String() != uid {
+			t.Fatalf("expected owner %s, got %v (%v)", uid, owner, err)
+		}
+	})
+
+	t.Run("gid", func(t *testing.T) {
+		sd, err := windows.GetNamedSecurityInfo(path,
+			windows.SE_FILE_OBJECT, windows.GROUP_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		group, _, err := sd.Group()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fs.Lchown("file", "", group.String()); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
