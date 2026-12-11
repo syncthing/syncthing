@@ -29,79 +29,35 @@ import (
 
 // ShortLivedHTTPClient is used for infrequent HTTP requests. It supports
 // HTTP/2, but closes connections instead of keeping them around while idle.
-var ShortLivedHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		DialContext:       dialer.DialContext,
-		Proxy:             http.ProxyFromEnvironment,
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: true,
-		TLSClientConfig:   SecureDefaultWithTLS12(),
-	},
+var ShortLivedHTTPClient = NewShortLivedHTTPClient()
+
+func NewShortLivedHTTPClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext:       dialer.DialContext,
+			Proxy:             http.ProxyFromEnvironment,
+			DisableKeepAlives: true,
+			ForceAttemptHTTP2: true,
+			TLSClientConfig:   SecureDefault(),
+		},
+	}
 }
 
-var (
-	ErrIdentificationFailed = errors.New("failed to identify socket type")
-
-	// The list of cipher suites we will use / suggest for TLS 1.2 connections.
-	cipherSuites = []uint16{
-		// Suites that are good and fast on hardware *without* AES-NI.
-		tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,
-		tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,
-
-		// Suites that are good and fast on hardware with AES-NI. These are
-		// reordered from the Go default to put the 256 bit ciphers above the
-		// 128 bit ones - because that looks cooler, even though there is
-		// probably no relevant difference in strength yet.
-		tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-		tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-
-		// The rest of the suites, minus DES stuff.
-		tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
-		tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
-		tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
-		tls.TLS_RSA_WITH_AES_128_CBC_SHA256,
-		tls.TLS_RSA_WITH_AES_128_CBC_SHA,
-		tls.TLS_RSA_WITH_AES_256_CBC_SHA,
-	}
-)
+var ErrIdentificationFailed = errors.New("failed to identify socket type")
 
 // SecureDefault returns a tls.Config with reasonable, secure defaults set.
-// This variant allows only TLS 1.3.
-func SecureDefaultTLS13() *tls.Config {
-	return &tls.Config{
+func SecureDefault(nextProtos ...string) *tls.Config {
+	cfg := &tls.Config{
 		// TLS 1.3 is the minimum we accept
 		MinVersion:         tls.VersionTLS13,
 		ClientSessionCache: tls.NewLRUClientSessionCache(0),
 	}
-}
-
-// SecureDefaultWithTLS12 returns a tls.Config with reasonable, secure
-// defaults set. This variant allows TLS 1.2.
-func SecureDefaultWithTLS12() *tls.Config {
-	// paranoia
-	cs := make([]uint16, len(cipherSuites))
-	copy(cs, cipherSuites)
-
-	return &tls.Config{
-		// TLS 1.2 is the minimum we accept
-		MinVersion: tls.VersionTLS12,
-		// The cipher suite lists built above. These are ignored in TLS 1.3.
-		CipherSuites: cs,
-		// We've put some thought into this choice and would like it to
-		// matter.
-		PreferServerCipherSuites: true,
-		// We support HTTP/2 and HTTP/1.1
-		NextProtos: []string{"h2", "http/1.1"},
-
-		ClientSessionCache: tls.NewLRUClientSessionCache(0),
+	if len(nextProtos) != 0 {
+		cfg.NextProtos = nextProtos
+	} else {
+		cfg.NextProtos = []string{"h2", "http/1.1"}
 	}
+	return cfg
 }
 
 // generateCertificate generates a PEM formatted key pair and self-signed
