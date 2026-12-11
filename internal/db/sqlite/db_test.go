@@ -539,10 +539,11 @@ func TestAvailability(t *testing.T) {
 
 	const folderID = "test"
 
-	// Some local files
+	// Some local files. Explicitly set the version vector where we need it
+	// to match with later updates, to avoid timing related flakes.
 	err = db.Update(folderID, protocol.LocalDeviceID, []protocol.FileInfo{
 		genFile("test1", 1, 0),
-		genFile("test2", 2, 0),
+		genFile("test2", 2, 0, protocol.Counter{ID: 2, Value: 42}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -550,8 +551,8 @@ func TestAvailability(t *testing.T) {
 
 	// Some remote files
 	err = db.Update(folderID, protocol.DeviceID{42}, []protocol.FileInfo{
-		genFile("test2", 2, 1),
-		genFile("test3", 3, 2),
+		genFile("test2", 2, 1, protocol.Counter{ID: 2, Value: 42}),
+		genFile("test3", 3, 2, protocol.Counter{ID: 3, Value: 42}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -559,7 +560,7 @@ func TestAvailability(t *testing.T) {
 
 	// Further remote files
 	err = db.Update(folderID, protocol.DeviceID{45}, []protocol.FileInfo{
-		genFile("test3", 3, 1),
+		genFile("test3", 3, 1, protocol.Counter{ID: 3, Value: 42}),
 		genFile("test4", 4, 2),
 	})
 	if err != nil {
@@ -567,7 +568,10 @@ func TestAvailability(t *testing.T) {
 	}
 
 	// Ignored remote files, not part of the available set
-	ignored := []protocol.FileInfo{genFile("test1", 1, 1), genFile("test3", 3, 2)}
+	ignored := []protocol.FileInfo{
+		genFile("test1", 1, 1),
+		genFile("test3", 3, 2, protocol.Counter{ID: 3, Value: 42}),
+	}
 	for i := range ignored {
 		ignored[i].SetIgnored()
 		// Juggle flags like sending over the wire does
@@ -1369,16 +1373,20 @@ func genDir(name string, seq int) protocol.FileInfo {
 	}
 }
 
-func genFile(name string, numBlocks int, seq int) protocol.FileInfo {
+func genFile(name string, numBlocks int, seq int, counters ...protocol.Counter) protocol.FileInfo {
 	ts := timeutil.StrictlyMonotonicNanos()
 	s := ts / 1e9
 	ns := int32(ts % 1e9)
+	v := protocol.Vector{Counters: counters}
+	if len(v.Counters) == 0 {
+		v = v.Update(1)
+	}
 	return protocol.FileInfo{
 		Name:         name,
 		Size:         int64(numBlocks) * blockSize,
 		ModifiedS:    s,
 		ModifiedBy:   1,
-		Version:      protocol.Vector{}.Update(1),
+		Version:      v,
 		Sequence:     int64(seq),
 		Blocks:       genBlocks(name, 0, numBlocks),
 		Permissions:  0o644,
