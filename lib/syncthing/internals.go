@@ -129,3 +129,12 @@ func (m *Internals) RemoteNeedFolderFiles(folder string, device protocol.DeviceI
 func (m *Internals) LocalChangedFolderFiles(folder string, page, perpage int) ([]protocol.FileInfo, error) {
 	return m.model.LocalChangedFolderFiles(folder, page, perpage)
 }
+
+// ConnectionStatsPerDevice returns connection statistics per device by their device
+// ID, as returned in the "connections" field of the API
+func (m *Internals) ConnectionStatsPerDevice() map[string]model.ConnectionStats {
+	stats := m.model.ConnectionStats()
+	connsMap := stats["connections"]
+	conns, _ := connsMap.(map[string]model.ConnectionStats)
+	return conns
+}
