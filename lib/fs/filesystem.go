@@ -302,6 +302,7 @@ var internals = []string{".stfolder", ".stignore", ".stversions"}
 // root, represents an internal file that should always be ignored. The file
 // path must be clean (i.e., in canonical shortest form).
 func IsInternal(file string) bool {
+	file = UnicodeLowercaseNormalized(file)
 	for _, internal := range internals {
 		if file == internal {
 			return true
