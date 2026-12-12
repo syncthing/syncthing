@@ -71,13 +71,7 @@ var (
 
 // httpClient is the HTTP client we use for outbound requests. It has a
 // timeout and may get further options set during initialization.
-var (
-	httpTransport = &http.Transport{}
-	httpClient    = &http.Client{
-		Timeout:   30 * time.Second,
-		Transport: httpTransport,
-	}
-)
+var httpClient = tlsutil.NewShortLivedHTTPClient()
 
 func main() {
 	log.SetFlags(log.Lshortfile | log.LstdFlags)
@@ -131,12 +125,14 @@ func main() {
 		log.Fatal(err)
 	}
 
+	httpClient.Timeout = 30 * time.Second
 	if laddr.IP != nil && !laddr.IP.IsUnspecified() {
 		// We bind to a specific address. Our outgoing HTTP requests should
 		// also come from that address.
 		laddr.Port = 0
 		boundDialer := &net.Dialer{LocalAddr: laddr}
-		httpTransport.DialContext = boundDialer.DialContext
+		transport := httpClient.Transport.(*http.Transport) //nolint:forcetypeassert // cannot fail
+		transport.DialContext = boundDialer.DialContext
 	}
 
 	log.Println(longVer)
@@ -165,27 +161,9 @@ func main() {
 		}
 	}
 
-	// Outgoing HTTPS requests may use our certificate for authentication
-	httpTransport.TLSClientConfig = &tls.Config{
-		Certificates: []tls.Certificate{cert},
-	}
-
-	tlsCfg := &tls.Config{
-		Certificates:           []tls.Certificate{cert},
-		NextProtos:             []string{protocol.ProtocolName},
-		ClientAuth:             tls.RequestClientCert,
-		SessionTicketsDisabled: true,
-		InsecureSkipVerify:     true,
-		MinVersion:             tls.VersionTLS12,
-		CipherSuites: []uint16{
-			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-			tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-			tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
-			tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-			tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-		},
-	}
+	tlsCfg := tlsutil.SecureDefault(protocol.ProtocolName)
+	tlsCfg.Certificates = []tls.Certificate{cert}
+	tlsCfg.ClientAuth = tls.RequestClientCert
 
 	id := syncthingprotocol.NewDeviceID(cert.Certificate[0])
 	if debug {

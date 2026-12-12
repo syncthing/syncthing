@@ -31,6 +31,7 @@ import (
 	"github.com/syncthing/syncthing/lib/dialer"
 	"github.com/syncthing/syncthing/lib/events"
 	"github.com/syncthing/syncthing/lib/protocol"
+	"github.com/syncthing/syncthing/lib/tlsutil"
 )
 
 type globalClient struct {
@@ -117,18 +118,16 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 	} else {
 		dialContext = dialer.DialContext
 	}
+	tlsCfg := tlsutil.SecureDefault()
+	tlsCfg.InsecureSkipVerify = opts.insecure //nolint:gosec // when requested by user
+	tlsCfg.Certificates = []tls.Certificate{cert}
 	var announceClient httpClient = &contextClient{&http.Client{
 		Timeout: requestTimeout,
 		Transport: http2EnabledTransport(&http.Transport{
 			DialContext:       dialContext,
 			Proxy:             http.ProxyFromEnvironment,
 			DisableKeepAlives: true, // announcements are few and far between, so don't keep the connection open
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: opts.insecure,
-				Certificates:       []tls.Certificate{cert},
-				MinVersion:         tls.VersionTLS12,
-				ClientSessionCache: tls.NewLRUClientSessionCache(0),
-			},
+			TLSClientConfig:   tlsCfg,
 		}),
 	}}
 	if opts.id != "" {
@@ -137,17 +136,15 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 
 	// The http.Client used for queries. We don't need to present our
 	// certificate here, so lets not include it. May be insecure if requested.
+	tlsCfg = tlsutil.SecureDefault()
+	tlsCfg.InsecureSkipVerify = opts.insecure //nolint:gosec // when requested by user
 	var queryClient httpClient = &contextClient{&http.Client{
 		Timeout: requestTimeout,
 		Transport: http2EnabledTransport(&http.Transport{
 			DialContext:     dialer.DialContext,
 			Proxy:           http.ProxyFromEnvironment,
 			IdleConnTimeout: time.Second,
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: opts.insecure,
-				MinVersion:         tls.VersionTLS12,
-				ClientSessionCache: tls.NewLRUClientSessionCache(0),
-			},
+			TLSClientConfig: tlsCfg,
 		}),
 	}}
 	if opts.id != "" {

@@ -45,9 +45,6 @@ import (
 const (
 	bepProtocolName        = "bep/1.0"
 	tlsDefaultCommonName   = "syncthing"
-	maxSystemErrors        = 5
-	initialSystemLog       = 10
-	maxSystemLog           = 250
 	deviceCertLifetimeDays = 20 * 365
 )
 
@@ -260,9 +257,8 @@ func (a *App) startup() error {
 	// The TLS configuration is used for both the listening socket and outgoing
 	// connections.
 
-	tlsCfg := tlsutil.SecureDefaultTLS13()
+	tlsCfg := tlsutil.SecureDefault(bepProtocolName)
 	tlsCfg.Certificates = []tls.Certificate{a.cert}
-	tlsCfg.NextProtos = []string{bepProtocolName}
 	tlsCfg.ClientAuth = tls.RequestClientCert
 	tlsCfg.SessionTicketsDisabled = true
 	tlsCfg.InsecureSkipVerify = true

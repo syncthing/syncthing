@@ -33,6 +33,7 @@ import (
 	"github.com/syncthing/syncthing/internal/gen/discosrv"
 	"github.com/syncthing/syncthing/lib/protocol"
 	"github.com/syncthing/syncthing/lib/stringutil"
+	"github.com/syncthing/syncthing/lib/tlsutil"
 )
 
 // announcement is the format received from and sent to clients
@@ -100,12 +101,9 @@ func (s *apiSrv) Serve(ctx context.Context) error {
 		}
 		s.listener = listener
 	} else {
-		tlsCfg := &tls.Config{
-			Certificates: []tls.Certificate{s.cert},
-			ClientAuth:   tls.RequestClientCert,
-			MinVersion:   tls.VersionTLS12,
-			NextProtos:   []string{"h2", "http/1.1"},
-		}
+		tlsCfg := tlsutil.SecureDefault()
+		tlsCfg.Certificates = []tls.Certificate{s.cert}
+		tlsCfg.ClientAuth = tls.RequestClientCert
 
 		tlsListener, err := tls.Listen("tcp", s.addr, tlsCfg)
 		if err != nil {
