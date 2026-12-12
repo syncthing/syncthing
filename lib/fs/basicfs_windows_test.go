@@ -127,6 +127,11 @@ func TestRelUnrootedCheckedWindows(t *testing.T) {
 		{`c:\foO`, `c:\fOo\bAr`, `bAr`},
 		{`c:\foO`, `c:\fOo`, ``},
 		{`C:\foO`, `c:\fOo`, ``},
+		{`C:\`, `c:\ȺȺȺȺ.txt`, `ȺȺȺȺ.txt`},
+		{`c:\foo`, `C:\Foo\ſ.txt`, `ſ.txt`},
+		{`c:\foo\`, "C:\\Foo\\e\u0301.txt", "e\u0301.txt"},
+		{`c:\sync`, `C:\ſync\Dir\File`, `Dir\File`},
+		{`\\?\C:\café`, "\\\\?\\c:\\cafe\u0301\\Dir\\ſ.txt", `Dir\ſ.txt`},
 	}
 
 	for _, tc := range testCases {
@@ -145,6 +150,13 @@ func TestRelUnrootedCheckedWindows(t *testing.T) {
 				t.Errorf(`unrootedChecked("%v", "%v") == "%v", expected "%v" (fs.root: %v)`, tc.abs, tc.root, res, tc.expectedRel, root)
 			}
 		}
+	}
+}
+
+func TestUnrootedCheckedSibling(t *testing.T) {
+	f := BasicFilesystem{root: `C:\sync`}
+	if rel, err := f.unrootedChecked(`C:\SyncOther\file`, []string{f.root}); err == nil {
+		t.Errorf("accepted sibling as relative path %q", rel)
 	}
 }
 
