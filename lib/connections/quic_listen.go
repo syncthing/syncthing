@@ -14,6 +14,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,7 @@ type quicListener struct {
 	lanChecker *lanChecker
 
 	address    *url.URL
+	observedIP netip.Addr
 	natService *nat.Service
 	mapping    *nat.Mapping
 	laddr      net.Addr
@@ -104,11 +106,6 @@ func (t *quicListener) serve(ctx context.Context) error {
 	quicTransport := &quic.Transport{Conn: udpConn}
 	defer quicTransport.Close()
 
-	svc := stun.New(t.cfg, t, &transportPacketConn{tran: quicTransport})
-	stunCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go svc.Serve(stunCtx)
-
 	t.registry.Register(t.uri.Scheme, quicTransport)
 	defer t.registry.Unregister(t.uri.Scheme, quicTransport)
 
@@ -148,7 +145,20 @@ func (t *quicListener) serve(ctx context.Context) error {
 	defer func() {
 		t.mut.Lock()
 		t.laddr = nil
+		t.mapping = nil
 		t.mut.Unlock()
+	}()
+
+	svc := stun.New(t.cfg, t, &transportPacketConn{tran: quicTransport})
+	stunCtx, cancel := context.WithCancel(ctx)
+	stunDone := make(chan struct{})
+	go func() {
+		defer close(stunDone)
+		_ = svc.Serve(stunCtx)
+	}()
+	defer func() {
+		cancel()
+		<-stunDone
 	}()
 
 	acceptFailures := 0
@@ -198,7 +208,13 @@ func (t *quicListener) serve(ctx context.Context) error {
 		if isLocal {
 			priority = t.cfg.Options().ConnectionPriorityQUICLAN
 		}
-		t.conns <- newInternalConn(&quicTlsConn{session, stream, nil}, connTypeQUICServer, isLocal, priority)
+		conn := newInternalConn(&quicTlsConn{session, stream, nil}, connTypeQUICServer, isLocal, priority)
+		select {
+		case t.conns <- conn:
+		case <-ctx.Done():
+			conn.Close()
+			return ctx.Err()
+		}
 	}
 }
 
@@ -217,6 +233,19 @@ func (t *quicListener) WANAddresses() []*url.URL {
 
 	t.mut.Unlock()
 	return uris
+}
+
+// OnExternalIPObserved records STUN's public IP for P2P discovery.
+func (t *quicListener) OnExternalIPObserved(ip netip.Addr) {
+	t.mut.Lock()
+	t.observedIP = ip
+	t.mut.Unlock()
+}
+
+func (t *quicListener) ExternalIPs() []netip.Addr {
+	t.mut.Lock()
+	defer t.mut.Unlock()
+	return publicIP(t.observedIP)
 }
 
 func (t *quicListener) LANAddresses() []*url.URL {

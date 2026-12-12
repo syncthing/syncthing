@@ -69,6 +69,11 @@ type Report struct {
 		LocalEnabled      bool `json:"localEnabled,omitempty" metric:"discovery_feature_count{feature=LocalEnabled},gauge" since:"2"`
 		DefaultServersDNS int  `json:"defaultServersDNS,omitempty" metric:"discovery_default_servers,summary" since:"2"`
 		OtherServers      int  `json:"otherServers,omitempty" metric:"discovery_other_servers,summary" since:"2"`
+
+		PeerToPeerEnabled bool   `json:"peerToPeerEnabled,omitempty" metric:"discovery_feature_count{feature=PeerToPeerEnabled},gauge" since:"3"`
+		PeerToPeerMode    string `json:"peerToPeerMode,omitempty" metric:"discovery_p2p_mode,gaugeVec:mode" since:"3"`
+		PeerToPeerPeers   int    `json:"peerToPeerPeers,omitempty" metric:"discovery_p2p_peers,summary" since:"3"`
+		PeerToPeerValues  int    `json:"peerToPeerValues,omitempty" metric:"discovery_p2p_values,summary" since:"3"`
 	} `json:"announce,omitzero" since:"2"`
 
 	Relays struct {

@@ -7,11 +7,13 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/syncthing/syncthing/lib/protocol"
 	"github.com/syncthing/syncthing/lib/rand"
@@ -80,6 +82,10 @@ type OptionsConfiguration struct {
 	ConnectionPriorityQUICWAN          int `json:"connectionPriorityQuicWan" xml:"connectionPriorityQuicWan" default:"40"`
 	ConnectionPriorityRelay            int `json:"connectionPriorityRelay" xml:"connectionPriorityRelay" default:"50"`
 	ConnectionPriorityUpgradeThreshold int `json:"connectionPriorityUpgradeThreshold" xml:"connectionPriorityUpgradeThreshold" default:"0"`
+	// Peer-to-peer discovery
+	RawP2PDiscoveryBootstrapPeers []string `json:"p2pBootstrapPeers" xml:"p2pBootstrapPeer" default:"default"`
+	P2PDiscoveryEnabled           bool     `json:"p2pDiscoveryEnabled" xml:"p2pDiscoveryEnabled" default:"true"`
+	P2PDiscoveryQueryOnly         bool     `json:"p2pDiscoveryQueryOnly" xml:"p2pDiscoveryQueryOnly"`
 	// Legacy deprecated
 	DeprecatedUPnPEnabled        bool     `json:"-" xml:"upnpEnabled,omitempty"`        // Deprecated: Do not use.
 	DeprecatedUPnPLeaseM         int      `json:"-" xml:"upnpLeaseMinutes,omitempty"`   // Deprecated: Do not use.
@@ -92,6 +98,7 @@ type OptionsConfiguration struct {
 
 func (opts OptionsConfiguration) Copy() OptionsConfiguration {
 	optsCopy := opts
+	optsCopy.RawP2PDiscoveryBootstrapPeers = slices.Clone(opts.RawP2PDiscoveryBootstrapPeers)
 	optsCopy.RawListenAddresses = make([]string, len(opts.RawListenAddresses))
 	copy(optsCopy.RawListenAddresses, opts.RawListenAddresses)
 	optsCopy.RawGlobalAnnServers = make([]string, len(opts.RawGlobalAnnServers))
@@ -108,6 +115,7 @@ func (opts *OptionsConfiguration) prepare(guiPWIsSet bool) {
 
 	opts.RawListenAddresses = stringutil.UniqueTrimmedStrings(opts.RawListenAddresses)
 	opts.RawGlobalAnnServers = stringutil.UniqueTrimmedStrings(opts.RawGlobalAnnServers)
+	opts.RawP2PDiscoveryBootstrapPeers = stringutil.UniqueTrimmedStrings(opts.RawP2PDiscoveryBootstrapPeers)
 
 	// Very short reconnection intervals are annoying
 	if opts.ReconnectIntervalS < 5 {
@@ -221,6 +229,25 @@ func (opts OptionsConfiguration) GlobalDiscoveryServers() []string {
 		}
 	}
 	return stringutil.UniqueTrimmedStrings(servers)
+}
+
+func (opts OptionsConfiguration) P2PDiscoveryBootstrapPeers() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var peers []string
+	for _, address := range opts.RawP2PDiscoveryBootstrapPeers {
+		if address == "default" {
+			if records, err := net.DefaultResolver.LookupTXT(ctx, DefaultDHTBootstrapRecord); err != nil {
+				l.Debugln("Unable to resolve default DHT servers via DNS:", err)
+			} else {
+				peers = append(peers, records...)
+			}
+		} else {
+			peers = append(peers, address)
+		}
+	}
+	return stringutil.UniqueTrimmedStrings(peers)
 }
 
 func (opts OptionsConfiguration) MaxFolderConcurrency() int {

@@ -76,3 +76,17 @@ func (s *baseDB) PrefixKV(prefix string) (iter.Seq[db.KeyValue], func() error) {
 			return err
 		}
 }
+
+func (s *baseDB) PrefixCount(prefix string) (int, error) {
+	var count int
+	if prefix == "" {
+		err := s.stmt(`SELECT COUNT(*) FROM kv`).Get(&count)
+		return count, wrap(err)
+	}
+
+	err := s.stmt(`
+		SELECT COUNT(*) FROM kv
+		WHERE key >= ? AND key < ?
+	`).Get(&count, prefix, prefixEnd(prefix))
+	return count, wrap(err)
+}

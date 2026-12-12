@@ -1,0 +1,4 @@
+# "Content Censorship in the InterPlanetary File System (IPFS) via Kademlia DHT abuse"
+GO-2024-3218
+# "Gorilla WebSocket Uses Cryptographically Weak PRNG for WebSocket Mask Key", we do not use the websocket transport
+GO-2026-6278
