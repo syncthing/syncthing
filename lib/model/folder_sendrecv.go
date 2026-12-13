@@ -1392,6 +1392,12 @@ func (f *sendReceiveFolder) copierRoutine(ctx context.Context, in <-chan copyBlo
 			default:
 			}
 
+			// receive-encrypted folders only deal with encrypted block hashes
+			if f.Type == config.FolderTypeReceiveEncrypted && len(block.Hash) != protocol.EncryptedBlockHashSize {
+				state.fail(fmt.Errorf("expected %d-byte encrypted hash, got %d bytes", protocol.EncryptedBlockHashSize, len(block.Hash)))
+				break blocks
+			}
+
 			if block.Size == 0 {
 				// Copying zero bytes is a no-op.
 				state.copyDone(block)

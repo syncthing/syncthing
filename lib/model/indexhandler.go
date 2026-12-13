@@ -367,6 +367,17 @@ func (s *indexHandler) receive(fs []protocol.FileInfo, update bool, op string, p
 		return fmt.Errorf("%v: %w", s.folder, ErrFolderPaused)
 	}
 
+	if s.folderIsReceiveEncrypted {
+		// receive-encrypted folders only deal with encrypted block hashes
+		for _, f := range fs {
+			for j, block := range f.Blocks {
+				if len(block.Hash) != protocol.EncryptedBlockHashSize {
+					return fmt.Errorf("%v: file %q block %d: expected %d-byte encrypted hash, got %d bytes", s.folder, f.Name, j, protocol.EncryptedBlockHashSize, len(block.Hash))
+				}
+			}
+		}
+	}
+
 	defer runner.SchedulePull()
 
 	s.downloads.Update(s.folder, makeForgetUpdate(fs))

@@ -1327,6 +1327,22 @@ func TestRequestReceiveEncrypted(t *testing.T) {
 	data := make([]byte, 2000)
 	rand.Read(data)
 	fc.addFile(name, 0o664, protocol.FileInfoTypeFile, data)
+
+	// plaintext hashes should be rejected
+	if err := m.IndexUpdate(fc, &protocol.IndexUpdate{Folder: fcfg.ID, Files: fc.files}); err == nil {
+		t.Fatal("accepted plaintext block hash in receive-encrypted index")
+	} else if !strings.Contains(err.Error(), "encrypted hash") {
+		t.Fatal("failed for the wrong reason:", err)
+	}
+
+	// set acceptable hashes before the update
+	for fi := range fc.files {
+		for bi := range fc.files[fi].Blocks {
+			h := [protocol.EncryptedBlockHashSize]byte{byte(fi), byte(bi)}
+			fc.files[fi].Blocks[bi].Hash = h[:]
+		}
+	}
+
 	fc.sendIndexUpdate()
 
 	select {
