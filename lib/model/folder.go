@@ -53,6 +53,7 @@ type folder struct {
 	shortID       protocol.ShortID
 	db            db.DB
 	ignores       *ignore.Matcher
+	fs            fs.Filesystem // for operations that don't need virtual mtimes
 	mtimefs       fs.Filesystem
 	modTimeWindow time.Duration
 	done          chan struct{} // used externally, accessible regardless of serve
@@ -112,6 +113,7 @@ func newFolder(model *model, ignores *ignore.Matcher, cfg config.FolderConfigura
 		shortID:       model.shortID,
 		db:            model.sdb,
 		ignores:       ignores,
+		fs:            cfg.Filesystem(),
 		mtimefs:       cfg.Filesystem(fs.NewMtimeOption(model.sdb, cfg.ID)),
 		modTimeWindow: cfg.ModTimeWindow(),
 		done:          make(chan struct{}),
@@ -824,7 +826,7 @@ outer:
 				// it's still here. Simply stat:ing it won't do as there are
 				// tons of corner cases (e.g. parent dir->symlink, missing
 				// permissions)
-				if !osutil.IsDeleted(f.mtimefs, fi.Name) {
+				if !osutil.IsDeleted(f.fs, fi.Name) {
 					if ignoredParent != "" {
 						// Don't ignore parents of this not ignored item
 						toIgnore = toIgnore[:0]
@@ -991,7 +993,7 @@ loop:
 			continue
 		}
 
-		if !osutil.IsDeleted(f.mtimefs, fi.Name) {
+		if !osutil.IsDeleted(f.fs, fi.Name) {
 			batch.markSkipInFindRename(fi.Name)
 			continue
 		}
