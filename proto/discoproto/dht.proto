@@ -4,14 +4,27 @@ package discoproto;
 
 import "buf/validate/validate.proto";
 
+enum DHTRecordVersion {
+  DHT_RECORD_VERSION_UNSPECIFIED = 0;
+  DHT_RECORD_VERSION_PLAINTEXT = 1;
+  DHT_RECORD_VERSION_ENCRYPTED = 2;
+}
+
 // DHTRecord is the discovery payload signed by the device ID certificate.
 message DHTRecord {
+  // Record version, either plaintext or encrypted.
+  DHTRecordVersion version = 1;
+
+  // Sequence number, must strictly increase for each announcement and must
+  // match the payload.expires_unix field.
+  uint64 sequence = 2;
+
   // Payload is the protobuf marshalled DHTPayload
-  bytes payload = 1 [(buf.validate.field).bytes.max_len = 4096];
+  bytes payload = 3 [(buf.validate.field).bytes.max_len = 4096];
 
   // Signature is the signature of the payload by the certificate inside the
   // payload.
-  bytes signature = 2 [(buf.validate.field).bytes.max_len = 1024];
+  bytes signature = 4 [(buf.validate.field).bytes.max_len = 1024];
 }
 
 // DHTPayload is the discovery document registered in a DHT by each device.

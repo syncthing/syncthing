@@ -8,6 +8,7 @@ package dht
 
 import (
 	"crypto"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -41,11 +42,12 @@ func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
 }
 
 // dhtRecordKey hashes the seed, raw device ID and big-endian time value.
-func dhtRecordKey(id protocol.DeviceID, timeValue uint64) string {
-	var input [len(dhtRecordKeySeed) + len(protocol.DeviceID{}) + 8]byte
-	offset := copy(input[:], dhtRecordKeySeed)
+func dhtRecordKey(id protocol.DeviceID, timeValue uint64, addl []byte) string {
+	input := make([]byte, len(dhtRecordKeySeed)+protocol.DeviceIDLength+8)
+	offset := copy(input, []byte(dhtRecordKeySeed)[:])
 	offset += copy(input[offset:], id[:])
 	binary.BigEndian.PutUint64(input[offset:], timeValue)
+	input = append(input, addl...)
 	digest := sha256.Sum256(input[:])
 	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(digest[:])
 }
@@ -62,7 +64,7 @@ func discoveryTimeValues(id protocol.DeviceID, now time.Time) []uint64 {
 }
 
 // encodeRecord returns a signed DHTRecord containing the payload
-func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer) ([]byte, error) {
+func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer, aead cipher.AEAD) ([]byte, error) {
 	if err := protovalidate.Validate(payload); err != nil {
 		return nil, err
 	}
@@ -75,74 +77,110 @@ func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer) ([]byte, er
 		return nil, err
 	}
 	record := &discoproto.DHTRecord{
+		Version:   discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT,
+		Sequence:  payload.ExpiresUnix,
 		Payload:   bs,
 		Signature: signature,
 	}
 	if err := protovalidate.Validate(record); err != nil {
 		return nil, err
 	}
+
+	if aead != nil {
+		nonce := make([]byte, aead.NonceSize())
+		rand.Read(nonce)
+		record.Payload = aead.Seal(nonce, nonce, record.Payload, nil)
+		record.Version = discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED
+	}
+
 	return proto.Marshal(record)
 }
 
 // validateRecord verifies the signed record and binds it to its DHT key.
-func validateRecord(key string, value []byte, now time.Time) (*discoproto.DHTPayload, error) {
+func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, addl []byte) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
 	if len(value) > 8192 {
-		return nil, errors.New("invalid discovery record size")
+		return nil, nil, errors.New("invalid discovery record size")
 	}
+
 	// We can unmarshal the record
 	var record discoproto.DHTRecord
 	if err := proto.Unmarshal(value, &record); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := protovalidate.Validate(&record); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	bs := record.Payload
+	switch record.Version {
+	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED:
+		if aead == nil {
+			// no further checks can be done
+			return &record, nil, nil
+		}
+		// Decrypt record
+		dec, err := aead.Open(bs[:0], bs[:aead.NonceSize()], bs[aead.NonceSize():], nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		bs = dec
+		// verified below
+	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT:
+		// verified below
+	default:
+		return nil, nil, fmt.Errorf("unknown record version %v", record.Version)
 	}
 
 	// We can unmarshal the message inside
 	var payload discoproto.DHTPayload
-	if err := proto.Unmarshal(record.Payload, &payload); err != nil {
-		return nil, err
+	if err := proto.Unmarshal(bs, &payload); err != nil {
+		return nil, nil, err
 	}
 	if err := protovalidate.Validate(&payload); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	// The record sequence should match the signed expires value
+	if record.Sequence != payload.ExpiresUnix {
+		return nil, nil, errors.New("sequence mismatch")
 	}
 
 	id := protocol.NewDeviceID(payload.Certificate)
-	if key != dhtRecordKey(id, payload.TimeValue) {
-		return nil, errors.New("incorrect discovery record key")
+	if key != dhtRecordKey(id, payload.TimeValue, addl) {
+		return nil, nil, errors.New("incorrect discovery record key")
 	}
 
 	// We can parse the certificate inside the message
 	cert, err := x509.ParseCertificate(payload.Certificate)
 	if err != nil {
-		return nil, fmt.Errorf("bad certificate: %w", err)
+		return nil, nil, fmt.Errorf("bad certificate: %w", err)
 	}
 	// ... and verify that it signed the record
-	if err := checkSignature(cert, &record); err != nil {
-		return nil, fmt.Errorf("invalid discovery signature: %w", err)
+	if err := checkSignature(cert, bs, record.Signature); err != nil {
+		return nil, nil, fmt.Errorf("invalid discovery signature: %w", err)
 	}
 
 	// It should not have expired. We also check the expiry is not in the
 	// far future, while keeping some leeway for increasing the expiry time
 	// in the future.
 	if payload.ExpiresUnix > math.MaxInt64 {
-		return nil, errors.New("invalid discovery expiration")
+		return nil, nil, errors.New("invalid discovery expiration")
 	}
 	expires := time.Unix(int64(payload.ExpiresUnix), 0)
 	if now.After(expires) || expires.After(now.Add(4*MaxRecordLifetime)) {
-		return nil, errors.New("invalid discovery expiration")
+		return nil, nil, errors.New("invalid discovery expiration")
 	}
 
-	return &payload, nil
+	return &record, &payload, nil
 }
 
 // checkSignature verifies that the payload in the record was signed by the certificate
-func checkSignature(cert *x509.Certificate, record *discoproto.DHTRecord) error {
+func checkSignature(cert *x509.Certificate, payload, signature []byte) error {
 	algorithm, err := dhtSignatureAlgorithm(cert.PublicKey)
 	if err != nil {
 		return err
 	}
-	if err := cert.CheckSignature(algorithm, append([]byte(dhtSignatureDomain), record.Payload...), record.Signature); err != nil {
+	if err := cert.CheckSignature(algorithm, append([]byte(dhtSignatureDomain), payload...), signature); err != nil {
 		return fmt.Errorf("invalid discovery signature: %w", err)
 	}
 	return nil
@@ -185,7 +223,7 @@ func dhtSignatureAlgorithm(public crypto.PublicKey) (x509.SignatureAlgorithm, er
 type dhtRecordValidator struct{}
 
 func (dhtRecordValidator) Validate(key string, value []byte) error {
-	_, err := validateRecord(key, value, time.Now())
+	_, _, err := validateRecord(key, value, time.Now(), nil, nil)
 	return err
 }
 
@@ -195,9 +233,9 @@ func (dhtRecordValidator) Select(key string, values [][]byte) (int, error) {
 	var best uint64
 	now := time.Now()
 	for i, value := range values {
-		payload, err := validateRecord(key, value, now)
-		if err == nil && (idx == -1 || payload.ExpiresUnix > best) {
-			idx, best = i, payload.ExpiresUnix
+		record, _, err := validateRecord(key, value, now, nil, nil)
+		if err == nil && (idx == -1 || record.Sequence > best) {
+			idx, best = i, record.Sequence
 		}
 	}
 	if idx == -1 {

@@ -9,6 +9,8 @@ package discover
 import (
 	"bytes"
 	"context"
+	"crypto/cipher"
+	cryptorand "crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/thejerf/suture/v4"
+	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
@@ -36,6 +39,7 @@ type localClient struct {
 	*suture.Supervisor
 	*cache
 
+	aead     cipher.AEAD
 	myID     protocol.DeviceID
 	addrList AddressLister
 	name     string
@@ -51,10 +55,10 @@ const (
 	BroadcastInterval = 30 * time.Second
 	CacheLifeTime     = 3 * BroadcastInterval
 	Magic             = uint32(0x2EA7D90B) // same as in BEP
-	v13Magic          = uint32(0x7D79BC40) // previous version
+	encryptedMagic    = uint32(0x2EA7D90C)
 )
 
-func NewLocal(id protocol.DeviceID, addr string, addrList AddressLister, evLogger events.Logger) (FinderService, error) {
+func NewLocal(id protocol.DeviceID, addr string, addrList AddressLister, evLogger events.Logger, encryptionKey *[32]byte) (FinderService, error) {
 	c := &localClient{
 		Supervisor:      suture.New("local", svcutil.SpecWithDebugLogger()),
 		myID:            id,
@@ -64,6 +68,14 @@ func NewLocal(id protocol.DeviceID, addr string, addrList AddressLister, evLogge
 		forcedBcastTick: make(chan time.Time),
 		localBcastStart: time.Now(),
 		cache:           newCache(),
+	}
+
+	if encryptionKey != nil {
+		var err error
+		c.aead, err = chacha20poly1305.NewX(encryptionKey[:])
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	host, port, err := net.SplitHostPort(addr)
@@ -135,14 +147,30 @@ func (c *localClient) announcementPkt(instanceID int64, msg []byte) ([]byte, boo
 	}
 	bs, _ := proto.Marshal(pkt)
 
-	if pktLen := 4 + len(bs); cap(msg) < pktLen {
-		msg = make([]byte, 0, pktLen)
+	if c.aead == nil {
+		msg = binary.BigEndian.AppendUint32(msg, Magic)
+		return append(msg, bs...), true
 	}
-	msg = msg[:4]
-	binary.BigEndian.PutUint32(msg, Magic)
-	msg = append(msg, bs...)
 
-	return msg, true
+	// Encrypted packets carry the nonce before the authenticated ciphertext.
+	msg = binary.BigEndian.AppendUint32(msg, encryptedMagic)
+	nonce := make([]byte, c.aead.NonceSize())
+	cryptorand.Read(nonce)
+	msg = append(msg, nonce...)
+	return c.aead.Seal(msg, nonce, bs, nil), true
+}
+
+// announcementPayload accepts only the configured wire format.
+func (c *localClient) announcementPayload(magic uint32, payload []byte) ([]byte, bool) {
+	if c.aead == nil {
+		return payload, magic == Magic
+	}
+	if magic != encryptedMagic || len(payload) < c.aead.NonceSize()+c.aead.Overhead() {
+		return nil, false
+	}
+	n := c.aead.NonceSize()
+	bs, err := c.aead.Open(nil, payload[:n], payload[n:], nil)
+	return bs, err == nil
 }
 
 func (c *localClient) sendLocalAnnouncements(ctx context.Context) error {
@@ -165,7 +193,6 @@ func (c *localClient) sendLocalAnnouncements(ctx context.Context) error {
 
 func (c *localClient) recvAnnouncements(ctx context.Context) error {
 	b := c.beacon
-	warnedAbout := make(map[string]bool)
 	for {
 		select {
 		case <-ctx.Done():
@@ -183,25 +210,14 @@ func (c *localClient) recvAnnouncements(ctx context.Context) error {
 		}
 
 		magic := binary.BigEndian.Uint32(buf)
-		switch magic {
-		case Magic:
-			// All good
-
-		case v13Magic:
-			// Old version
-			if !warnedAbout[addr.String()] {
-				slog.ErrorContext(ctx, "Incompatible (v0.13) local discovery packet - upgrade that device to connect", slogutil.Address(addr))
-				warnedAbout[addr.String()] = true
-			}
-			continue
-
-		default:
-			slog.DebugContext(ctx, "Incorrect magic", "magic", magic, "address", addr)
+		payload, ok := c.announcementPayload(magic, buf[4:])
+		if !ok {
+			slog.DebugContext(ctx, "Rejected local discovery packet", "magic", magic, "address", addr)
 			continue
 		}
 
 		var pkt discoproto.Announce
-		err := proto.Unmarshal(buf[4:], &pkt)
+		err := proto.Unmarshal(payload, &pkt)
 		if err != nil && !errors.Is(err, io.EOF) {
 			slog.DebugContext(ctx, "Failed to unmarshal local announcement", "address", addr, slogutil.Error(err), "packet", hex.Dump(buf[4:]))
 			continue

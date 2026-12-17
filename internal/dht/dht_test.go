@@ -35,7 +35,11 @@ import (
 func TestDiscoveryKeyDerivation(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
 	const want = "/device/MdF2NZYnXR_5p58usA2yMMSdb-mKauM9unqhFMXEj-Y"
-	if got := dhtRecordKey(id, 42); got != want {
+	if got := dhtRecordKey(id, 42, nil); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	const wantEnc = "/device/eHwj6ECsg6tfIaGcrZalCT-P_G8RcCPSifEJAiSpGUo"
+	if got := dhtRecordKey(id, 42, []byte{1, 2, 3}); got != wantEnc {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
@@ -69,7 +73,7 @@ func TestDiscoveryTimeValues(t *testing.T) {
 
 func TestDHTRecordNamespace(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
-	key := dhtRecordKey(id, discoveryTimeValue(id, time.Now()))
+	key := dhtRecordKey(id, discoveryTimeValue(id, time.Now()), nil)
 	if key == "/device/"+id.String() {
 		t.Fatal("record key reveals device ID")
 	}
@@ -120,13 +124,13 @@ func TestDHTDiscoveryGolden(t *testing.T) {
 			}
 
 			// Check the signature, it should pass
-			if err := checkSignature(cert, &record); err != nil {
+			if err := checkSignature(cert, record.Payload, record.Signature); err != nil {
 				t.Error(err)
 			}
 
 			// Modify the payload, signature should fail
 			record.Payload = append(record.Payload, 42)
-			if err := checkSignature(cert, &record); err == nil {
+			if err := checkSignature(cert, record.Payload, record.Signature); err == nil {
 				t.Error("signature should fail")
 			}
 		})
@@ -276,9 +280,9 @@ func TestSignedRecord(t *testing.T) {
 		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()),
 		TimeValue:   discoveryTimeValue(id, now),
 	}
-	key := dhtRecordKey(id, payload.TimeValue)
 	signer := cert.PrivateKey.(crypto.Signer)
-	value, err := encodeRecord(payload, signer)
+	key := dhtRecordKey(id, payload.TimeValue, nil)
+	value, err := encodeRecord(payload, signer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,19 +295,19 @@ func TestSignedRecord(t *testing.T) {
 	if err := proto.Unmarshal(record.Payload, &decoded); err != nil || !proto.Equal(&decoded, payload) {
 		t.Fatalf("decoding plaintext payload: %v, %v", &decoded, err)
 	}
-	if got, err := validateRecord(key, value, now); err != nil || !proto.Equal(got, payload) {
+	if _, got, err := validateRecord(key, value, now, nil, nil); err != nil || !proto.Equal(got, payload) {
 		t.Fatalf("validating record: %v, %v", got, err)
 	}
 
 	for _, wrongKey := range []string{
-		dhtRecordKey(id, payload.TimeValue+1),
-		dhtRecordKey(protocol.NewDeviceID([]byte("other")), payload.TimeValue),
+		dhtRecordKey(id, payload.TimeValue+1, nil),
+		dhtRecordKey(protocol.NewDeviceID([]byte("other")), payload.TimeValue, nil),
 	} {
-		if _, err := validateRecord(wrongKey, value, now); err == nil {
+		if _, _, err := validateRecord(wrongKey, value, now, nil, nil); err == nil {
 			t.Errorf("accepted record under incorrect key %q", wrongKey)
 		}
 	}
-	if _, err := validateRecord(key, value, now.Add(MaxRecordLifetime+time.Second)); err == nil {
+	if _, _, err := validateRecord(key, value, now.Add(MaxRecordLifetime+time.Second), nil, nil); err == nil {
 		t.Error("accepted expired record")
 	}
 
@@ -316,11 +320,11 @@ func TestSignedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := validateRecord(key, tampered, now); err == nil {
+	if _, _, err := validateRecord(key, tampered, now, nil, nil); err == nil {
 		t.Error("accepted tampered payload")
 	}
 
-	newer, err := encodeRecord(&decoded, signer)
+	newer, err := encodeRecord(&decoded, signer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

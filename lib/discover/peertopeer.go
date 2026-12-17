@@ -54,7 +54,7 @@ type PeerToPeerDiscovery struct {
 
 var _ FinderService = (*PeerToPeerDiscovery)(nil)
 
-func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLogger events.Logger, kv db.KV, listen []netip.AddrPort, bootstrap []string, queryOnly, natEnabled bool) (*PeerToPeerDiscovery, error) {
+func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLogger events.Logger, kv db.KV, listen []netip.AddrPort, bootstrap []string, queryOnly, natEnabled bool, encryptionKey *[32]byte) (*PeerToPeerDiscovery, error) {
 	privateKey, ok := cert.PrivateKey.(crypto.Signer)
 	if !ok {
 		return nil, errors.New("TLS private key must implement crypto.Signer")
@@ -74,6 +74,7 @@ func NewPeerToPeerDiscovery(cert tls.Certificate, addresses AddressLister, evLog
 			ClientOnly:       build.IsAndroid || build.IsIOS || queryOnly,
 			ValueDatastore:   db.NewTyped(kv, "dht-values"),
 			RoutingDatastore: db.NewTyped(kv, "dht-routing"),
+			EncryptionKey:    encryptionKey,
 		},
 		certificate: slices.Clone(cert.Certificate[0]),
 		privateKey:  privateKey,

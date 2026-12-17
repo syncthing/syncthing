@@ -22,14 +22,65 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type DHTRecordVersion int32
+
+const (
+	DHTRecordVersion_DHT_RECORD_VERSION_UNSPECIFIED DHTRecordVersion = 0
+	DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT   DHTRecordVersion = 1
+	DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED   DHTRecordVersion = 2
+)
+
+// Enum value maps for DHTRecordVersion.
+var (
+	DHTRecordVersion_name = map[int32]string{
+		0: "DHT_RECORD_VERSION_UNSPECIFIED",
+		1: "DHT_RECORD_VERSION_PLAINTEXT",
+		2: "DHT_RECORD_VERSION_ENCRYPTED",
+	}
+	DHTRecordVersion_value = map[string]int32{
+		"DHT_RECORD_VERSION_UNSPECIFIED": 0,
+		"DHT_RECORD_VERSION_PLAINTEXT":   1,
+		"DHT_RECORD_VERSION_ENCRYPTED":   2,
+	}
+)
+
+func (x DHTRecordVersion) Enum() *DHTRecordVersion {
+	p := new(DHTRecordVersion)
+	*p = x
+	return p
+}
+
+func (x DHTRecordVersion) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DHTRecordVersion) Descriptor() protoreflect.EnumDescriptor {
+	return file_discoproto_dht_proto_enumTypes[0].Descriptor()
+}
+
+func (DHTRecordVersion) Type() protoreflect.EnumType {
+	return &file_discoproto_dht_proto_enumTypes[0]
+}
+
+func (x DHTRecordVersion) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DHTRecordVersion.Descriptor instead.
+func (DHTRecordVersion) EnumDescriptor() ([]byte, []int) {
+	return file_discoproto_dht_proto_rawDescGZIP(), []int{0}
+}
+
 // DHTRecord is the discovery payload signed by the device ID certificate.
 type DHTRecord struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Version  DHTRecordVersion       `protobuf:"varint,1,opt,name=version,proto3,enum=discoproto.DHTRecordVersion" json:"version,omitempty"`
+	Sequence uint64                 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	// Payload is the protobuf marshalled DHTPayload
-	Payload []byte `protobuf:"bytes,1,opt,name=payload,proto3" json:"payload,omitempty"`
+	Payload []byte `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
 	// Signature is the signature of the payload by the certificate inside the
 	// payload.
-	Signature     []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	Signature     []byte `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -62,6 +113,20 @@ func (x *DHTRecord) ProtoReflect() protoreflect.Message {
 // Deprecated: Use DHTRecord.ProtoReflect.Descriptor instead.
 func (*DHTRecord) Descriptor() ([]byte, []int) {
 	return file_discoproto_dht_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *DHTRecord) GetVersion() DHTRecordVersion {
+	if x != nil {
+		return x.Version
+	}
+	return DHTRecordVersion_DHT_RECORD_VERSION_UNSPECIFIED
+}
+
+func (x *DHTRecord) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
 }
 
 func (x *DHTRecord) GetPayload() []byte {
@@ -160,17 +225,23 @@ var File_discoproto_dht_proto protoreflect.FileDescriptor
 const file_discoproto_dht_proto_rawDesc = "" +
 	"\n" +
 	"\x14discoproto/dht.proto\x12\n" +
-	"discoproto\x1a\x1bbuf/validate/validate.proto\"W\n" +
-	"\tDHTRecord\x12\"\n" +
-	"\apayload\x18\x01 \x01(\fB\b\xbaH\x05z\x03\x18\x80 R\apayload\x12&\n" +
-	"\tsignature\x18\x02 \x01(\fB\b\xbaH\x05z\x03\x18\x80\bR\tsignature\"\xa9\x01\n" +
+	"discoproto\x1a\x1bbuf/validate/validate.proto\"\xab\x01\n" +
+	"\tDHTRecord\x126\n" +
+	"\aversion\x18\x01 \x01(\x0e2\x1c.discoproto.DHTRecordVersionR\aversion\x12\x1a\n" +
+	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\"\n" +
+	"\apayload\x18\x03 \x01(\fB\b\xbaH\x05z\x03\x18\x80 R\apayload\x12&\n" +
+	"\tsignature\x18\x04 \x01(\fB\b\xbaH\x05z\x03\x18\x80\bR\tsignature\"\xa9\x01\n" +
 	"\n" +
 	"DHTPayload\x12\x1d\n" +
 	"\n" +
 	"time_value\x18\x01 \x01(\x04R\ttimeValue\x12!\n" +
 	"\fexpires_unix\x18\x02 \x01(\x04R\vexpiresUnix\x12-\n" +
 	"\taddresses\x18\x03 \x03(\tB\x0f\xbaH\f\x92\x01\t\x10 \"\x05r\x03\x18\x80\x01R\taddresses\x12*\n" +
-	"\vcertificate\x18\x04 \x01(\fB\b\xbaH\x05z\x03\x18\x80\x10R\vcertificateB\x9a\x01\n" +
+	"\vcertificate\x18\x04 \x01(\fB\b\xbaH\x05z\x03\x18\x80\x10R\vcertificate*z\n" +
+	"\x10DHTRecordVersion\x12\"\n" +
+	"\x1eDHT_RECORD_VERSION_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cDHT_RECORD_VERSION_PLAINTEXT\x10\x01\x12 \n" +
+	"\x1cDHT_RECORD_VERSION_ENCRYPTED\x10\x02B\x9a\x01\n" +
 	"\x0ecom.discoprotoB\bDhtProtoP\x01Z6github.com/syncthing/syncthing/internal/gen/discoproto\xa2\x02\x03DXX\xaa\x02\n" +
 	"Discoproto\xca\x02\n" +
 	"Discoproto\xe2\x02\x16Discoproto\\GPBMetadata\xea\x02\n" +
@@ -188,17 +259,20 @@ func file_discoproto_dht_proto_rawDescGZIP() []byte {
 	return file_discoproto_dht_proto_rawDescData
 }
 
+var file_discoproto_dht_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_discoproto_dht_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_discoproto_dht_proto_goTypes = []any{
-	(*DHTRecord)(nil),  // 0: discoproto.DHTRecord
-	(*DHTPayload)(nil), // 1: discoproto.DHTPayload
+	(DHTRecordVersion)(0), // 0: discoproto.DHTRecordVersion
+	(*DHTRecord)(nil),     // 1: discoproto.DHTRecord
+	(*DHTPayload)(nil),    // 2: discoproto.DHTPayload
 }
 var file_discoproto_dht_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: discoproto.DHTRecord.version:type_name -> discoproto.DHTRecordVersion
+	1, // [1:1] is the sub-list for method output_type
+	1, // [1:1] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_discoproto_dht_proto_init() }
@@ -211,13 +285,14 @@ func file_discoproto_dht_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_discoproto_dht_proto_rawDesc), len(file_discoproto_dht_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_discoproto_dht_proto_goTypes,
 		DependencyIndexes: file_discoproto_dht_proto_depIdxs,
+		EnumInfos:         file_discoproto_dht_proto_enumTypes,
 		MessageInfos:      file_discoproto_dht_proto_msgTypes,
 	}.Build()
 	File_discoproto_dht_proto = out.File

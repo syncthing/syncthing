@@ -19,6 +19,7 @@ import (
 	"github.com/syncthing/syncthing/lib/rand"
 	"github.com/syncthing/syncthing/lib/stringutil"
 	"github.com/syncthing/syncthing/lib/structutil"
+	"golang.org/x/crypto/scrypt"
 )
 
 type OptionsConfiguration struct {
@@ -26,6 +27,7 @@ type OptionsConfiguration struct {
 	RawGlobalAnnServers         []string `json:"globalAnnounceServers" xml:"globalAnnounceServer" default:"default"`
 	GlobalAnnEnabled            bool     `json:"globalAnnounceEnabled" xml:"globalAnnounceEnabled" default:"true"`
 	LocalAnnEnabled             bool     `json:"localAnnounceEnabled" xml:"localAnnounceEnabled" default:"true"`
+	RawDiscoveryEncryptionKey   string   `json:"discoveryEncryptionKey" xml:"discoveryEncryptionKey,omitempty"`
 	LocalAnnPort                int      `json:"localAnnouncePort" xml:"localAnnouncePort" default:"21027"`
 	LocalAnnMCAddr              string   `json:"localAnnounceMCAddr" xml:"localAnnounceMCAddr" default:"[ff12::8384]:21027"`
 	MaxSendKbps                 int      `json:"maxSendKbps" xml:"maxSendKbps"`
@@ -314,4 +316,15 @@ func (opts OptionsConfiguration) LowestConnectionLimit() int {
 		limit = opts.ConnectionLimitMax
 	}
 	return limit
+}
+
+func (opts OptionsConfiguration) DiscoveryEncryptionKey() *[32]byte {
+	if opts.RawDiscoveryEncryptionKey == "" {
+		return nil
+	}
+	bs, err := scrypt.Key([]byte(opts.RawDiscoveryEncryptionKey), []byte("syncthing-discovery-encryption-key"), 32768, 8, 1, 32)
+	if err != nil {
+		panic("key derivation failure: " + err.Error())
+	}
+	return (*[32]byte)(bs)
 }
