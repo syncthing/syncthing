@@ -23,9 +23,11 @@ func TestIsInternal(t *testing.T) {
 		{".stfolder", true},
 		{".stignore", true},
 		{".stversions", true},
+		{".stVERSIons", true},
 		{".stfolder/foo", true},
 		{".stignore/foo", true},
 		{".stversions/foo", true},
+		{".ſtVERSIonſ/foo", true},
 
 		{".stfolderfoo", false},
 		{".stignorefoo", false},

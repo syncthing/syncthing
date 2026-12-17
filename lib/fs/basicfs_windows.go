@@ -157,16 +157,21 @@ func (f *BasicFilesystem) unrootedChecked(absPath string, roots []string) (strin
 		if lowerAbsPath+string(PathSeparator) == lowerRoot {
 			return ".", nil
 		}
-		if strings.HasPrefix(lowerAbsPath, lowerRoot) {
+		if lowerAbsPath == lowerRoot || IsParent(lowerAbsPath, lowerRoot) {
 			return rel(absPath, root), nil
 		}
 	}
 	return "", f.newErrWatchEventOutsideRoot(lowerAbsPath, roots)
 }
 
+// rel returns the relative part of path underneath prefix; the return value
+// is undefined if path is not underneath prefix.
 func rel(path, prefix string) string {
-	lowerRel := strings.TrimPrefix(strings.TrimPrefix(UnicodeLowercaseNormalized(path), UnicodeLowercaseNormalized(prefix)), string(PathSeparator))
-	return path[len(path)-len(lowerRel):]
+	sep := string(PathSeparator)
+	for range strings.SplitSeq(strings.TrimSuffix(prefix, sep), sep) {
+		_, path, _ = strings.Cut(path, sep)
+	}
+	return path
 }
 
 func (f *BasicFilesystem) resolveWin83(absPath string) string {
@@ -234,8 +239,7 @@ func getFinalPathName(in string) (string, error) {
 	for i := 0; i < 2; i++ {
 		buf := make([]uint16, bufSize)
 		var ret uint32
-		ret, err = windows.GetFinalPathNameByHandle(
-			h, &buf[0], bufSize, VOLUME_NAME_DOS)
+		ret, err = windows.GetFinalPathNameByHandle(h, &buf[0], bufSize, VOLUME_NAME_DOS)
 		// The returned value is the actual length of the norm path
 		// After Win 10 build 1607, MAX_PATH limitations have been removed
 		// so it is necessary to check newBufSize
