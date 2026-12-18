@@ -266,8 +266,7 @@ loop:
 
 		igds, err := parseResponse(ctx, deviceType, udpAddr, resp[:n], intf)
 		if err != nil {
-			var unsupp *UnsupportedDeviceTypeError
-			if errors.As(err, &unsupp) {
+			if _, ok := errors.AsType[*UnsupportedDeviceTypeError](err); ok {
 				l.Debugln(err.Error())
 			} else if !errors.Is(err, context.Canceled) {
 				slog.WarnContext(ctx, "Failed to parse UPnP response", slogutil.Error(err))

@@ -323,7 +323,7 @@ func BenchmarkConnections(b *testing.B) {
 				b.Fatal(err)
 			}
 			for _, direction := range []string{"cs", "sc"} {
-				proto := strings.SplitN(addr, ":", 2)[0]
+				proto, _, _ := strings.Cut(addr, ":")
 				b.Run(fmt.Sprintf("%s_%d_%s", proto, sz, direction), func(b *testing.B) {
 					if proto == "relay" && !haveRelay {
 						b.Skip("could not connect to relay")
@@ -379,7 +379,7 @@ func TestConnectionEstablishment(t *testing.T) {
 	}
 
 	for _, addr := range addrs {
-		proto := strings.SplitN(addr, ":", 2)[0]
+		proto, _, _ := strings.Cut(addr, ":")
 
 		t.Run(proto, func(t *testing.T) {
 			withConnectionPair(t, addr, func(client, server internalConn) {

@@ -1152,8 +1152,7 @@ func (f *folder) monitorWatch(ctx context.Context) {
 			f.setWatchError(err, next)
 			// This error was previously a panic and should never occur, so generate
 			// a warning, but don't do it repetitively.
-			var errOutside *fs.WatchEventOutsideRootError
-			if errors.As(err, &errOutside) {
+			if _, ok := errors.AsType[*fs.WatchEventOutsideRootError](err); ok {
 				if !warnedOutside {
 					slog.WarnContext(ctx, err.Error()) //nolint:sloglint
 					warnedOutside = true

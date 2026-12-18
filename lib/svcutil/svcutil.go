@@ -28,8 +28,7 @@ type FatalErr struct {
 // AsFatalErr wraps the given error creating a FatalErr. If the given error
 // already is of type FatalErr, it is not wrapped again.
 func AsFatalErr(err error, status ExitStatus) *FatalErr {
-	var ferr *FatalErr
-	if errors.As(err, &ferr) {
+	if ferr, ok := errors.AsType[*FatalErr](err); ok {
 		return ferr
 	}
 	return &FatalErr{

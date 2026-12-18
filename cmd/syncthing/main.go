@@ -854,8 +854,7 @@ func setPauseState(cfgWrapper config.Wrapper, paused bool) {
 }
 
 func exitCodeForUpgrade(err error) int {
-	var noUpgradeErr *errNoUpgrade
-	if errors.As(err, &noUpgradeErr) {
+	if _, ok := errors.AsType[*errNoUpgrade](err); ok {
 		return svcutil.ExitNoUpgradeAvailable.AsInt()
 	}
 	return svcutil.ExitError.AsInt()
