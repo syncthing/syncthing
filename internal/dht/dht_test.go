@@ -55,8 +55,8 @@ func TestDiscoveryTimeValues(t *testing.T) {
 		previous uint64
 		current  uint64
 	}{
-		{"daily cutoff", 57_600, 20833, 20834},
-		{"uint64 wrap", math.MaxUint64 - 1_800_000_000 + 1, math.MaxUint64 / 86400, 0},
+		{"eight-hour cutoff", 57_600, 62_501, 62_502},
+		{"uint64 wrap", math.MaxUint64 - 1_800_000_000 + 1, math.MaxUint64 / 28_800, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var id protocol.DeviceID
