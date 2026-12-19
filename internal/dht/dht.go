@@ -122,7 +122,7 @@ type DHT struct {
 	ipfs   *kad.IpfsDHT
 	values *db.Typed
 	recEnc cipher.Sealer // encrypts records, XChaCha20-Poly1305
-	keyEnc cipher.Sealer // encrypts lookup keys, AES-SIV
+	keyEnc cipher.Sealer // protects record signing seeds, AES-SIV
 }
 
 func NewSyncthingDHT(options Options) (*DHT, error) {
@@ -415,11 +415,12 @@ func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresse
 		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()), //nolint:gosec // does not wrap
 		TimeValue:   timeValue,
 	}
-	value, err := encodeRecord(r, privateKey, s.recEnc)
+	recordSigner := recordSigningKey(deviceID, timeValue, s.keyEnc)
+	value, err := encodeRecord(r, privateKey, recordSigner, s.recEnc)
 	if err != nil {
 		return err
 	}
-	key := dhtRecordKey(deviceID, timeValue, s.keyEnc)
+	key := lookupKey(recordSigner)
 	if err := s.ipfs.PutValue(ctx, key, value); err != nil {
 		return err
 	}

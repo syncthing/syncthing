@@ -24,9 +24,11 @@ message DHTRecord {
   // Payload is the protobuf marshalled DHTPayload
   bytes payload = 3 [(buf.validate.field).bytes.max_len = 4096];
 
-  // Signature is the signature of the payload by the certificate inside the
-  // payload.
-  bytes signature = 4 [(buf.validate.field).bytes.max_len = 1024];
+  // Signature of the payload by the certificate inside the payload.
+  bytes payload_signature = 4 [(buf.validate.field).bytes.max_len = 1024];
+
+  // Ed25519 signature over the record with this field omitted, using the lookup key.
+  bytes record_signature = 5 [(buf.validate.field).bytes.len = 64];
 }
 
 // DHTPayload is the discovery document registered in a DHT by each device.

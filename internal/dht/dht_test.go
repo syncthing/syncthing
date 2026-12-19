@@ -9,7 +9,6 @@ package dht
 import (
 	"context"
 	"crypto"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -35,15 +34,15 @@ import (
 
 func TestDiscoveryKeyDerivation(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
-	const want = "/device/MdF2NZYnXR_5p58usA2yMMSdb-mKauM9unqhFMXEj-Y"
+	const want = "/device/2vyNnGLAgAmKeSSu03FpPV40HGHpLhOfXICEPb3lwoA"
 	if got := dhtRecordKey(id, 42, nil); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 
 	enc, _ := cipher.NewMiscreantSealer(&[32]byte{1, 2, 3})
-	const wantEnc = "/device/enc/6hCUVCCRVUrTnhHdt18D3FNvpslKbO8l5YeLhI7moRXnTMUmxCKVsw4JYBqFPAuz"
+	const wantEnc = "/device/F4kJtF9kpZ4HGEGeSabEhvaoGHHRzztB-1dey1FD7ws"
 	if got := dhtRecordKey(id, 42, enc); got != wantEnc {
-		t.Fatalf("got %s, want %s", got, want)
+		t.Fatalf("got %s, want %s", got, wantEnc)
 	}
 }
 
@@ -108,10 +107,6 @@ func TestDHTDiscoveryGolden(t *testing.T) {
 			if err := protovalidate.Validate(&record); err != nil {
 				t.Fatal(err)
 			}
-			if len(record.Payload) != 24 {
-				t.Fatalf("payload length: got %d, want 24", len(record.Payload))
-			}
-
 			// Load the certificate
 			certPEM, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
 			if err != nil {
@@ -126,14 +121,19 @@ func TestDHTDiscoveryGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			key := dhtRecordKey(protocol.NewDeviceID(cert.Raw), 42, nil)
+			if _, _, err := validateRecord(key, data, time.Unix(1700000000, 0), nil, nil); err != nil {
+				t.Fatal(err)
+			}
+
 			// Check the signature, it should pass
-			if err := checkSignature(cert, record.Payload, record.Signature); err != nil {
+			if err := checkSignature(cert, record.Payload, record.PayloadSignature); err != nil {
 				t.Error(err)
 			}
 
 			// Modify the payload, signature should fail
 			record.Payload = append(record.Payload, 42)
-			if err := checkSignature(cert, record.Payload, record.Signature); err == nil {
+			if err := checkSignature(cert, record.Payload, record.PayloadSignature); err == nil {
 				t.Error("signature should fail")
 			}
 		})
@@ -240,23 +240,13 @@ func TestRegenerateDHTDiscoveryGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Generate a random payload
-			var random [24]byte
-			if _, err := rand.Read(random[:]); err != nil {
-				t.Fatal(err)
+			payload := &discoproto.DHTPayload{
+				Certificate: cert.Certificate[0],
+				TimeValue:   42,
+				ExpiresUnix: 1700003600,
 			}
-
-			// Sign it
-			signature, err := signPayload(cert.PrivateKey.(crypto.Signer), random[:])
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			// Save it
-			data, err := proto.Marshal(&discoproto.DHTRecord{
-				Payload:   random[:],
-				Signature: signature,
-			})
+			id := protocol.NewDeviceID(payload.Certificate)
+			data, err := encodeRecord(payload, cert.PrivateKey.(crypto.Signer), recordSigningKey(id, payload.TimeValue, nil), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -285,7 +275,8 @@ func TestSignedRecord(t *testing.T) {
 	}
 	signer := cert.PrivateKey.(crypto.Signer)
 	key := dhtRecordKey(id, payload.TimeValue, nil)
-	value, err := encodeRecord(payload, signer, nil)
+	recordSigner := recordSigningKey(id, payload.TimeValue, nil)
+	value, err := encodeRecord(payload, signer, recordSigner, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,11 +318,69 @@ func TestSignedRecord(t *testing.T) {
 		t.Error("accepted tampered payload")
 	}
 
-	newer, err := encodeRecord(&decoded, signer, nil)
+	newer, err := encodeRecord(&decoded, signer, recordSigner, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if idx, err := (dhtRecordValidator{}).Select(key, [][]byte{value, newer, tampered}); err != nil || idx != 1 {
 		t.Fatalf("selection: %d, %v", idx, err)
+	}
+}
+
+func TestEncryptedRecordVerification(t *testing.T) {
+	cert, err := tlsutil.NewCertificateInMemory("discovery-test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := &[32]byte{1, 2, 3}
+	keyEnc, err := cipher.NewMiscreantSealer(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recEnc, err := cipher.NewChachaSealer(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	id := protocol.NewDeviceID(cert.Certificate[0])
+	period := discoveryTimeValue(id, now)
+	payload := &discoproto.DHTPayload{
+		Certificate: cert.Certificate[0],
+		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()),
+		TimeValue:   period,
+	}
+	key := dhtRecordKey(id, period, keyEnc)
+	value, err := encodeRecord(payload, cert.PrivateKey.(crypto.Signer), recordSigningKey(id, period, keyEnc), recEnc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := validateRecord(key, value, now, recEnc, keyEnc); err != nil || !proto.Equal(got, payload) {
+		t.Fatalf("decrypting record: %v, %v", got, err)
+	}
+	record, got, err := validateRecord(key, value, now, nil, nil)
+	if err != nil || got != nil {
+		t.Fatalf("relay validation: %v, %v", got, err)
+	}
+	for _, wrong := range []string{dhtRecordKey(id, period+1, keyEnc), "/device/short", "/device/enc/" + key[len("/device/"):]} {
+		if _, _, err := validateRecord(wrong, value, now, nil, nil); err == nil {
+			t.Errorf("relay accepted wrong key %q", wrong)
+		}
+	}
+	for name, modify := range map[string]func(*discoproto.DHTRecord){
+		"expiry":            func(r *discoproto.DHTRecord) { r.ExpiresUnix++ },
+		"ciphertext":        func(r *discoproto.DHTRecord) { r.Payload[0] ^= 1 },
+		"device signature":  func(r *discoproto.DHTRecord) { r.PayloadSignature[0] ^= 1 },
+		"record signature":  func(r *discoproto.DHTRecord) { r.RecordSignature[0] ^= 1 },
+		"missing signature": func(r *discoproto.DHTRecord) { r.RecordSignature = nil },
+	} {
+		changed := proto.CloneOf(record)
+		modify(changed)
+		data, err := proto.Marshal(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := validateRecord(key, data, now, nil, nil); err == nil {
+			t.Errorf("relay accepted tampering: %s", name)
+		}
 	}
 }

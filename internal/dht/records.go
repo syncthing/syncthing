@@ -35,10 +35,9 @@ const (
 	MaxRecordLifetime    = 2 * time.Hour
 	timeValueGranularity = 8 * time.Hour
 
-	dhtSignatureDomain    = "syncthing-dht-discovery-v1\x00"
-	dhtRecordKeySeed      = "syncthing-dht-record-key-v1\x00"
-	dhtRecordNamespace    = "device"
-	dhtEncryptedNamespace = dhtRecordNamespace + "/enc"
+	dhtSignatureDomain = "syncthing-dht-discovery-v1\x00"
+	dhtRecordKeySeed   = "syncthing-dht-record-key-v1\x00"
+	dhtRecordNamespace = "device"
 )
 
 // discoveryTimeValue staggers rotation across devices.
@@ -46,20 +45,32 @@ func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
 	return (uint64(now.Unix()) + binary.BigEndian.Uint64(id[:8])) / uint64(timeValueGranularity.Seconds()) //nolint:gosec // intentionally wraps
 }
 
-// dhtRecordKey hashes the seed, raw device ID and big-endian time value.
-func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) string {
-	input := make([]byte, len(dhtRecordKeySeed)+protocol.DeviceIDLength+8)
-	offset := copy(input, []byte(dhtRecordKeySeed)[:])
-	offset += copy(input[offset:], id[:])
-	binary.BigEndian.PutUint64(input[offset:], timeValue)
-	digest := sha256.Sum256(input[:])
-	res := digest[:]
-	namespace := dhtRecordNamespace
+// The device ID and period are public in plaintext records. Only the
+// certificate signature authenticates the device.
+func recordSigningKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) ed25519.PrivateKey {
+	input := append([]byte(dhtRecordKeySeed), id[:]...)
+	seed := sha256.Sum256(binary.BigEndian.AppendUint64(input, timeValue))
 	if keyEnc != nil {
-		res = keyEnc.Seal(res)
-		namespace = dhtEncryptedNamespace
+		// Hash the deterministic AES-SIV output to a fixed-size seed.
+		seed = sha256.Sum256(keyEnc.Seal(seed[:]))
 	}
-	return "/" + namespace + "/" + base64.RawURLEncoding.EncodeToString(res)
+	return ed25519.NewKeyFromSeed(seed[:])
+}
+
+func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) string {
+	return lookupKey(recordSigningKey(id, timeValue, keyEnc))
+}
+
+func lookupKey(signer ed25519.PrivateKey) string {
+	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(signer.Public().(ed25519.PublicKey))
+}
+
+// recordMessage includes the wire payload (possibly ciphertext), version,
+// expiry and device signature. Omit only the record signature itself.
+func recordMessage(record *discoproto.DHTRecord) ([]byte, error) {
+	unsigned := proto.CloneOf(record)
+	unsigned.RecordSignature = nil
+	return proto.MarshalOptions{Deterministic: true}.Marshal(unsigned)
 }
 
 // discoveryTimeValues includes the previous period while an announcement
@@ -74,7 +85,7 @@ func discoveryTimeValues(id protocol.DeviceID, now time.Time) []uint64 {
 }
 
 // encodeRecord returns a signed DHTRecord containing the payload
-func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recEnc cipher.Sealer) ([]byte, error) {
+func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recordSigner ed25519.PrivateKey, recEnc cipher.Sealer) ([]byte, error) {
 	if err := protovalidate.Validate(payload); err != nil {
 		return nil, err
 	}
@@ -87,16 +98,22 @@ func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recE
 		return nil, err
 	}
 	record := &discoproto.DHTRecord{
-		Version:     discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT,
-		ExpiresUnix: payload.ExpiresUnix,
-		Payload:     bs,
-		Signature:   signature,
+		Version:          discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT,
+		ExpiresUnix:      payload.ExpiresUnix,
+		Payload:          bs,
+		PayloadSignature: signature,
 	}
 
 	if recEnc != nil {
 		record.Payload = recEnc.Seal(record.Payload)
 		record.Version = discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED
 	}
+
+	message, err := recordMessage(record)
+	if err != nil {
+		return nil, err
+	}
+	record.RecordSignature = ed25519.Sign(recordSigner, message)
 
 	if err := protovalidate.Validate(record); err != nil {
 		return nil, err
@@ -131,31 +148,38 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 		return nil, nil, errors.New("invalid discovery expiration")
 	}
 
+	encoded, ok := strings.CutPrefix(key, "/"+dhtRecordNamespace+"/")
+	if !ok || len(encoded) != base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) {
+		return nil, nil, errors.New("invalid discovery lookup key")
+	}
+	public, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(public) != ed25519.PublicKeySize {
+		return nil, nil, errors.New("invalid discovery public key")
+	}
+	message, err := recordMessage(&record)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ed25519.Verify(public, message, record.RecordSignature) {
+		return nil, nil, errors.New("invalid discovery record signature")
+	}
+
 	bs := record.Payload
 	switch record.Version {
 	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED:
 		if len(bs) < chacha20poly1305.NonceSizeX+chacha20poly1305.Overhead {
 			return nil, nil, errors.New("impossibly short encrypted record")
 		}
-		if !strings.HasPrefix(key, "/"+dhtEncryptedNamespace+"/") {
-			return nil, nil, errors.New("encrypted record in unencrypted namespace")
-		}
 		if recEnc == nil {
 			// no further checks can be done
 			return &record, nil, nil
 		}
-		// Decrypt record
-		dec, err := recEnc.Open(bs)
+		bs, err = recEnc.Open(bs)
 		if err != nil {
 			return nil, nil, err
 		}
-		bs = dec
-		// verified below
 	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT:
-		if strings.HasPrefix(key, "/"+dhtEncryptedNamespace+"/") {
-			return nil, nil, errors.New("plaintext record in encrypted namespace")
-		}
-		// verified below
+		// The payload is already plaintext.
 	default:
 		return nil, nil, fmt.Errorf("unknown record version %v", record.Version)
 	}
@@ -186,7 +210,7 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 		return nil, nil, fmt.Errorf("bad certificate: %w", err)
 	}
 	// ... and verify that it signed the record
-	if err := checkSignature(cert, bs, record.Signature); err != nil {
+	if err := checkSignature(cert, bs, record.PayloadSignature); err != nil {
 		return nil, nil, fmt.Errorf("invalid discovery signature: %w", err)
 	}
 

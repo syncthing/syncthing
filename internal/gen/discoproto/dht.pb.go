@@ -83,11 +83,12 @@ type DHTRecord struct {
 	ExpiresUnix uint64 `protobuf:"varint,2,opt,name=expires_unix,json=expiresUnix,proto3" json:"expires_unix,omitempty"`
 	// Payload is the protobuf marshalled DHTPayload
 	Payload []byte `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
-	// Signature is the signature of the payload by the certificate inside the
-	// payload.
-	Signature     []byte `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Signature of the payload by the certificate inside the payload.
+	PayloadSignature []byte `protobuf:"bytes,4,opt,name=payload_signature,json=payloadSignature,proto3" json:"payload_signature,omitempty"`
+	// Ed25519 signature over the record with this field omitted, using the lookup key.
+	RecordSignature []byte `protobuf:"bytes,5,opt,name=record_signature,json=recordSignature,proto3" json:"record_signature,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DHTRecord) Reset() {
@@ -141,9 +142,16 @@ func (x *DHTRecord) GetPayload() []byte {
 	return nil
 }
 
-func (x *DHTRecord) GetSignature() []byte {
+func (x *DHTRecord) GetPayloadSignature() []byte {
 	if x != nil {
-		return x.Signature
+		return x.PayloadSignature
+	}
+	return nil
+}
+
+func (x *DHTRecord) GetRecordSignature() []byte {
+	if x != nil {
+		return x.RecordSignature
 	}
 	return nil
 }
@@ -230,12 +238,13 @@ var File_discoproto_dht_proto protoreflect.FileDescriptor
 const file_discoproto_dht_proto_rawDesc = "" +
 	"\n" +
 	"\x14discoproto/dht.proto\x12\n" +
-	"discoproto\x1a\x1bbuf/validate/validate.proto\"\xb2\x01\n" +
+	"discoproto\x1a\x1bbuf/validate/validate.proto\"\xf5\x01\n" +
 	"\tDHTRecord\x126\n" +
 	"\aversion\x18\x01 \x01(\x0e2\x1c.discoproto.DHTRecordVersionR\aversion\x12!\n" +
 	"\fexpires_unix\x18\x02 \x01(\x04R\vexpiresUnix\x12\"\n" +
-	"\apayload\x18\x03 \x01(\fB\b\xbaH\x05z\x03\x18\x80 R\apayload\x12&\n" +
-	"\tsignature\x18\x04 \x01(\fB\b\xbaH\x05z\x03\x18\x80\bR\tsignature\"\xa9\x01\n" +
+	"\apayload\x18\x03 \x01(\fB\b\xbaH\x05z\x03\x18\x80 R\apayload\x125\n" +
+	"\x11payload_signature\x18\x04 \x01(\fB\b\xbaH\x05z\x03\x18\x80\bR\x10payloadSignature\x122\n" +
+	"\x10record_signature\x18\x05 \x01(\fB\a\xbaH\x04z\x02h@R\x0frecordSignature\"\xa9\x01\n" +
 	"\n" +
 	"DHTPayload\x12\x1d\n" +
 	"\n" +
