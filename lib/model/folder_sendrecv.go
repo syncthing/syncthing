@@ -1211,8 +1211,7 @@ func (f *sendReceiveFolder) reuseBlocks(ctx context.Context, blocks []protocol.B
 	// reuse.
 	tempBlocks, err := scanner.HashFile(ctx, f.ID, f.mtimefs, tempName, file.BlockSize(), nil)
 	if err != nil {
-		var caseErr *fs.CaseConflictError
-		if errors.As(err, &caseErr) {
+		if caseErr, ok := errors.AsType[*fs.CaseConflictError](err); ok {
 			if rerr := f.mtimefs.Rename(caseErr.Real, tempName); rerr == nil {
 				tempBlocks, err = scanner.HashFile(ctx, f.ID, f.mtimefs, tempName, file.BlockSize(), nil)
 			}
@@ -1365,16 +1364,23 @@ func (f *sendReceiveFolder) shortcutFile(file, curFile protocol.FileInfo, dbUpda
 	dbUpdateChan <- dbUpdateJob{file, dbUpdateShortcutFile}
 }
 
+func (f *sendReceiveFolder) blockReuseFilesystems() map[string]fs.Filesystem {
+	if !f.CrossFolderBlockReuse {
+		return nil
+	}
+	folders := make(map[string]fs.Filesystem)
+	for id, cfg := range f.model.cfg.Folders() {
+		if id != f.ID && cfg.BlockIndexing && cfg.CrossFolderBlockReuse {
+			folders[id] = cfg.Filesystem()
+		}
+	}
+	return folders
+}
+
 // copierRoutine reads copierStates until the in channel closes and performs
 // the relevant copies when possible, or passes it to the puller routine.
 func (f *sendReceiveFolder) copierRoutine(ctx context.Context, in <-chan copyBlocksState, pullChan chan<- pullBlockState, out chan<- *sharedPullerState) {
-	otherFolderFilesystems := make(map[string]fs.Filesystem)
-	for folder, cfg := range f.model.cfg.Folders() {
-		if folder == f.ID || !cfg.BlockIndexing {
-			continue
-		}
-		otherFolderFilesystems[folder] = cfg.Filesystem()
-	}
+	otherFolderFilesystems := f.blockReuseFilesystems()
 
 	for state := range in {
 		if f.Type != config.FolderTypeReceiveEncrypted {
@@ -1390,6 +1396,12 @@ func (f *sendReceiveFolder) copierRoutine(ctx context.Context, in <-chan copyBlo
 				state.fail(fmt.Errorf("folder stopped: %w", ctx.Err()))
 				break blocks
 			default:
+			}
+
+			// receive-encrypted folders only deal with encrypted block hashes
+			if f.Type == config.FolderTypeReceiveEncrypted && len(block.Hash) != protocol.EncryptedBlockHashSize {
+				state.fail(fmt.Errorf("expected %d-byte encrypted hash, got %d bytes", protocol.EncryptedBlockHashSize, len(block.Hash)))
+				break blocks
 			}
 
 			if block.Size == 0 {

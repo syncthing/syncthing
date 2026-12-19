@@ -13,6 +13,8 @@ import (
 	"fmt"
 	mrand "math/rand"
 	"testing"
+
+	"github.com/syncthing/syncthing/lib/protocol"
 )
 
 var blocksTestData = []struct {
@@ -114,7 +116,7 @@ func TestBlocks(t *testing.T) {
 func BenchmarkValidate(b *testing.B) {
 	type block struct {
 		data []byte
-		hash [sha256.Size]byte
+		hash [protocol.BlockHashSize]byte
 	}
 	var blocks []block
 	const blocksPerType = 100

@@ -69,7 +69,7 @@ func TestIndexhandlerConcurrency(t *testing.T) {
 		for j := range int(files) {
 			b1.Append(protocol.FileInfo{
 				Name:   fmt.Sprintf("f%d-%d", i, j),
-				Blocks: []protocol.BlockInfo{{Hash: make([]byte, 32)}},
+				Blocks: []protocol.BlockInfo{{Hash: make([]byte, protocol.BlockHashSize)}},
 			})
 			sentEntries++
 		}

@@ -257,9 +257,8 @@ func (a *App) startup() error {
 	// The TLS configuration is used for both the listening socket and outgoing
 	// connections.
 
-	tlsCfg := tlsutil.SecureDefaultTLS13()
+	tlsCfg := tlsutil.SecureDefault(bepProtocolName)
 	tlsCfg.Certificates = []tls.Certificate{a.cert}
-	tlsCfg.NextProtos = []string{bepProtocolName}
 	tlsCfg.ClientAuth = tls.RequestClientCert
 	tlsCfg.SessionTicketsDisabled = true
 	tlsCfg.InsecureSkipVerify = true
@@ -350,8 +349,7 @@ func (a *App) handleMainServiceError(err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	var fatalErr *svcutil.FatalErr
-	if errors.As(err, &fatalErr) {
+	if fatalErr, ok := errors.AsType[*svcutil.FatalErr](err); ok {
 		a.exitStatus = fatalErr.Status
 		a.err = fatalErr.Err
 		return
