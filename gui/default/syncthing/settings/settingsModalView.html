@@ -265,6 +265,18 @@
                 <input ng-disabled="!tmpOptions.globalAnnounceEnabled" id="GlobalAnnServersStr" class="form-control" type="text" ng-model="tmpOptions._globalAnnounceServersStr" />
               </div>
             </div>
+            <div class="col-md-6">
+              <div class="form-group">
+                <label translate for="DiscoveryEncryptionKey">Discovery Encryption Key</label>
+                <div class="input-group">
+                  <input id="DiscoveryEncryptionKey" class="form-control" type="{{showDiscoveryKey ? 'text' : 'password'}}" ng-model="tmpOptions.discoveryEncryptionKey" ng-trim="false" autocomplete="new-password" aria-describedby="DiscoveryEncryptionKeyHelp" />
+                  <span class="input-group-addon">
+                    <span class="button fas fa-fw {{showDiscoveryKey ? 'fa-eye-slash' : 'fa-eye'}}" ng-click="toggleDiscoveryKeyVisibility()"></span>
+                  </span>
+                </div>
+                <p id="DiscoveryEncryptionKeyHelp" class="help-block" translate>Use the same key on all devices for local and peer-to-peer discovery. Leave blank to disable discovery encryption.</p>
+              </div>
+            </div>
           </div>
         </div>
 

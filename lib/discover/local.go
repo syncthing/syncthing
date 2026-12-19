@@ -224,7 +224,7 @@ func (c *localClient) recvAnnouncements(ctx context.Context) error {
 		}
 
 		id, _ := protocol.DeviceIDFromBytes(pkt.Id)
-		slog.DebugContext(ctx, "Received local announcement", "address", addr, "device", id)
+		slog.DebugContext(ctx, "Received local announcement", "address", addr, "device", id, "instance", pkt.InstanceId, "addresses", pkt.Addresses)
 
 		var newDevice bool
 		if !bytes.Equal(pkt.Id, c.myID[:]) {

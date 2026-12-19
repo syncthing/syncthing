@@ -1774,7 +1774,13 @@ angular.module('syncthing.core')
             hideModal('#settings');
         };
 
+        $scope.toggleDiscoveryKeyVisibility = function () {
+            $scope.showDiscoveryKey = !$scope.showDiscoveryKey;
+        };
+
         $scope.showSettings = function () {
+            $scope.showDiscoveryKey = false;
+
             // Make a working copy
             $scope.tmpOptions = angular.copy($scope.config.options);
             $scope.tmpOptions.deviceName = $scope.thisDevice().name;
