@@ -9,6 +9,7 @@ package discover
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"testing"
@@ -19,7 +20,7 @@ import (
 )
 
 func TestLocalInstanceID(t *testing.T) {
-	c, err := NewLocal(protocol.LocalDeviceID, ":0", &fakeAddressLister{}, events.NoopLogger)
+	c, err := NewLocal(protocol.LocalDeviceID, ":0", &fakeAddressLister{}, events.NoopLogger, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestLocalInstanceID(t *testing.T) {
 }
 
 func TestLocalInstanceIDShouldTriggerNew(t *testing.T) {
-	c, err := NewLocal(protocol.LocalDeviceID, ":0", &fakeAddressLister{}, events.NoopLogger)
+	c, err := NewLocal(protocol.LocalDeviceID, ":0", &fakeAddressLister{}, events.NoopLogger, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +128,52 @@ func TestFilterUndialable(t *testing.T) {
 	if fmt.Sprint(res) != fmt.Sprint(exp) {
 		t.Log(res)
 		t.Error("filterUndialableLocal returned invalid addresses")
+	}
+}
+
+func TestLocalEncryption(t *testing.T) {
+	client := func(key *[32]byte) *localClient {
+		t.Helper()
+		c, err := NewLocal(protocol.LocalDeviceID, ":0", &fakeAddressLister{}, events.NoopLogger, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.(*localClient)
+	}
+	key := &[32]byte{1, 2, 3}
+	sender, receiver := client(key), client(key)
+	plain := client(nil)
+	cleartext, _ := plain.announcementPkt(42, nil)
+	packet, _ := sender.announcementPkt(42, nil)
+	again, _ := sender.announcementPkt(42, nil)
+	if bytes.Equal(packet, again) || bytes.Contains(packet, protocol.LocalDeviceID[:]) {
+		t.Fatal("expected randomized encryption of the device ID")
+	}
+	decode := func(c *localClient, packet []byte) ([]byte, bool) {
+		return c.announcementPayload(binary.BigEndian.Uint32(packet), packet[4:])
+	}
+	if payload, ok := decode(receiver, packet); !ok || !bytes.Equal(payload, cleartext[4:]) {
+		t.Fatal("encrypted announcement did not round trip")
+	}
+	if _, ok := decode(plain, cleartext); !ok {
+		t.Fatal("plaintext announcement rejected")
+	}
+	if _, ok := decode(plain, packet); ok {
+		t.Fatal("unkeyed client accepted encrypted announcement")
+	}
+	if _, ok := decode(receiver, cleartext); ok {
+		t.Fatal("keyed client accepted plaintext")
+	}
+	if _, ok := decode(client(&[32]byte{42}), packet); ok {
+		t.Fatal("accepted wrong key")
+	}
+	for i := 4; i < len(packet); i++ {
+		if _, ok := decode(receiver, packet[:i]); ok {
+			t.Fatalf("accepted truncated packet of length %d", i)
+		}
+	}
+	packet[len(packet)-1] ^= 1
+	if _, ok := decode(receiver, packet); ok {
+		t.Fatal("accepted tampered packet")
 	}
 }
