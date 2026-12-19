@@ -34,13 +34,13 @@ import (
 
 func TestDiscoveryKeyDerivation(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
-	const want = "/device/2vyNnGLAgAmKeSSu03FpPV40HGHpLhOfXICEPb3lwoA"
+	const want = "/device/pub/2vyNnGLAgAmKeSSu03FpPV40HGHpLhOfXICEPb3lwoA"
 	if got := recordIDForDevice(id, 42, nil); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 
 	enc, _ := cipher.NewMiscreantSealer(&[32]byte{1, 2, 3})
-	const wantEnc = "/device/F4kJtF9kpZ4HGEGeSabEhvaoGHHRzztB-1dey1FD7ws"
+	const wantEnc = "/device/enc/F4kJtF9kpZ4HGEGeSabEhvaoGHHRzztB-1dey1FD7ws"
 	if got := recordIDForDevice(id, 42, enc); got != wantEnc {
 		t.Fatalf("got %s, want %s", got, wantEnc)
 	}
@@ -76,7 +76,7 @@ func TestDiscoveryTimeValues(t *testing.T) {
 func TestDHTRecordNamespace(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
 	key := recordIDForDevice(id, discoveryTimeValue(id, time.Now()), nil)
-	if key == "/device/"+id.String() {
+	if key == "/device/pub/"+id.String() {
 		t.Fatal("record key reveals device ID")
 	}
 	validators := record.NamespacedValidator{dhtRecordNamespace: dhtRecordValidator{}}
@@ -294,6 +294,7 @@ func TestSignedRecord(t *testing.T) {
 	}
 
 	for _, wrongKey := range []string{
+		recordIDForSigner(recordSigner, true),
 		recordIDForDevice(id, payload.TimeValue+1, nil),
 		recordIDForDevice(protocol.NewDeviceID([]byte("other")), payload.TimeValue, nil),
 	} {
@@ -361,11 +362,34 @@ func TestEncryptedRecordVerification(t *testing.T) {
 	if err != nil || got != nil {
 		t.Fatalf("relay validation: %v, %v", got, err)
 	}
-	for _, wrong := range []string{recordIDForDevice(id, period+1, keyEnc), "/device/short", "/device/enc/" + key[len("/device/"):]} {
+	for _, wrong := range []string{
+		recordIDForDevice(id, period+1, keyEnc),
+		"/device/enc/short",
+		"/device/pub/" + key[len("/device/enc/"):],
+	} {
 		if _, _, err := validateRecord(wrong, value, now, nil, nil); err == nil {
 			t.Errorf("relay accepted wrong key %q", wrong)
 		}
 	}
+	// Even with the same record signer, a later encrypted record must
+	// never displace a plaintext announcement.
+	plainSigner := recordSigningKey(id, period, nil)
+	plainKey := recordIDForSigner(plainSigner, false)
+	signer := cert.PrivateKey.(crypto.Signer)
+	plain, err := encodeRecord(payload, signer, plainSigner, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := proto.CloneOf(payload)
+	later.ExpiresUnix++
+	encrypted, err := encodeRecord(later, signer, plainSigner, recEnc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx, err := (dhtRecordValidator{}).Select(plainKey, [][]byte{plain, encrypted}); err != nil || idx != 0 {
+		t.Fatalf("plaintext selection: %d, %v", idx, err)
+	}
+
 	for name, modify := range map[string]func(*discoproto.DHTRecord){
 		"expiry":            func(r *discoproto.DHTRecord) { r.ExpiresUnix++ },
 		"ciphertext":        func(r *discoproto.DHTRecord) { r.Payload[0] ^= 1 },

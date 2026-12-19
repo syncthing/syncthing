@@ -420,7 +420,7 @@ func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresse
 	if err != nil {
 		return err
 	}
-	key := recordIDForSigner(recordSigner)
+	key := recordIDForSigner(recordSigner, s.keyEnc != nil)
 	if err := s.ipfs.PutValue(ctx, key, value); err != nil {
 		return err
 	}

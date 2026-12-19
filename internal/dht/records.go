@@ -61,13 +61,19 @@ func recordSigningKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Seal
 // recordIDForDevice is the string ID used for lookups for the given device ID etc
 func recordIDForDevice(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) string {
 	key := recordSigningKey(id, timeValue, keyEnc)
-	return recordIDForSigner(key)
+	return recordIDForSigner(key, keyEnc != nil)
 }
 
-// recordIDForSigner is the string ID used for lookups for the given device ID-derived signing key
-func recordIDForSigner(key ed25519.PrivateKey) string {
+func recordPrefix(encrypted bool) string {
+	if encrypted {
+		return "/" + dhtRecordNamespace + "/enc/"
+	}
+	return "/" + dhtRecordNamespace + "/pub/"
+}
+
+func recordIDForSigner(key ed25519.PrivateKey, encrypted bool) string {
 	keyStr := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
-	return "/" + dhtRecordNamespace + "/" + keyStr
+	return recordPrefix(encrypted) + keyStr
 }
 
 // recordMessage includes the wire payload (possibly ciphertext), version,
@@ -153,7 +159,8 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 		return nil, nil, errors.New("invalid discovery expiration")
 	}
 
-	encoded, ok := strings.CutPrefix(key, "/"+dhtRecordNamespace+"/")
+	encrypted := record.Version == discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED
+	encoded, ok := strings.CutPrefix(key, recordPrefix(encrypted))
 	if !ok || len(encoded) != base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) {
 		return nil, nil, errors.New("invalid discovery lookup key")
 	}
