@@ -32,7 +32,7 @@ import (
 
 const (
 	MaxRecordLifetime    = 2 * time.Hour
-	TimeValueGranularity = 8 * time.Hour
+	timeValueGranularity = 8 * time.Hour
 
 	dhtSignatureDomain    = "syncthing-dht-discovery-v1\x00"
 	dhtRecordKeySeed      = "syncthing-dht-record-key-v1\x00"
@@ -42,7 +42,7 @@ const (
 
 // discoveryTimeValue staggers rotation across devices.
 func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
-	return (uint64(now.Unix()) + binary.BigEndian.Uint64(id[:8])) / uint64(TimeValueGranularity.Seconds()) //nolint:gosec // intentionally wraps
+	return (uint64(now.Unix()) + binary.BigEndian.Uint64(id[:8])) / uint64(timeValueGranularity.Seconds()) //nolint:gosec // intentionally wraps
 }
 
 // dhtRecordKey hashes the seed, raw device ID and big-endian time value.
