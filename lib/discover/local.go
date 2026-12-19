@@ -160,7 +160,7 @@ func (c *localClient) announcementPkt(instanceID int64, msg []byte) ([]byte, boo
 func (c *localClient) announcementPayload(magic uint32, payload []byte) ([]byte, bool) {
 	switch magic {
 	case Magic:
-		return payload, true
+		return payload, c.aead == nil
 	case encryptedMagic:
 		if c.aead == nil {
 			return nil, false

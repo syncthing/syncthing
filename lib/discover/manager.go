@@ -255,11 +255,15 @@ func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bo
 		}
 	}
 
+	var discoKey *[32]byte
 	if to.Options.LocalAnnEnabled {
+		if discoKey == nil {
+			discoKey = to.Options.DiscoveryEncryptionKey()
+		}
 		// v4 broadcasts
 		v4Identity := ipv4Identity(to.Options.LocalAnnPort)
 		if _, ok := m.finders[v4Identity]; !ok {
-			bcd, err := NewLocal(m.myID, fmt.Sprintf(":%d", to.Options.LocalAnnPort), m.addressLister, m.evLogger, to.Options.DiscoveryEncryptionKey())
+			bcd, err := NewLocal(m.myID, fmt.Sprintf(":%d", to.Options.LocalAnnPort), m.addressLister, m.evLogger, discoKey)
 			if err != nil {
 				slog.Warn("Failed to initialize IPv4 local discovery", slogutil.Error(err))
 			} else {
@@ -270,7 +274,7 @@ func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bo
 		// v6 multicasts
 		v6Identity := ipv6Identity(to.Options.LocalAnnMCAddr)
 		if _, ok := m.finders[v6Identity]; !ok {
-			mcd, err := NewLocal(m.myID, to.Options.LocalAnnMCAddr, m.addressLister, m.evLogger, to.Options.DiscoveryEncryptionKey())
+			mcd, err := NewLocal(m.myID, to.Options.LocalAnnMCAddr, m.addressLister, m.evLogger, discoKey)
 			if err != nil {
 				slog.Warn("Failed to initialize IPv6 local discovery", slogutil.Error(err))
 			} else {
@@ -280,11 +284,14 @@ func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bo
 	}
 
 	if to.Options.P2PDiscoveryEnabled {
+		if discoKey == nil {
+			discoKey = to.Options.DiscoveryEncryptionKey()
+		}
 		ident := p2pIdentity(to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled)
 		if _, ok := m.finders[ident]; !ok {
 			listenAddresses := []netip.AddrPort{netip.MustParseAddrPort("[::]:0"), netip.MustParseAddrPort("0.0.0.0:0")}
 			bootstrapPeers := to.Options.P2PDiscoveryBootstrapPeers()
-			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, listenAddresses, bootstrapPeers, to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled, to.Options.DiscoveryEncryptionKey())
+			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, listenAddresses, bootstrapPeers, to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled, discoKey)
 			if err != nil {
 				slog.Warn("Failed to initialize peer-to-peer discovery", slogutil.Error(err))
 			} else {
