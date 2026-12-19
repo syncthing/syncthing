@@ -194,6 +194,7 @@ func (s *Service) reportData(ctx context.Context, urVersion int, preview bool) (
 	report.Announce.GlobalEnabled = opts.GlobalAnnEnabled
 	report.Announce.LocalEnabled = opts.LocalAnnEnabled
 	report.Announce.PeerToPeerEnabled = opts.P2PDiscoveryEnabled
+	report.Announce.EncryptionEnabled = opts.RawDiscoveryEncryptionKey != ""
 	if opts.P2PDiscoveryEnabled && s.discovery != nil {
 		stats := s.discovery.P2PStats()
 		report.Announce.PeerToPeerMode = stats.Mode
