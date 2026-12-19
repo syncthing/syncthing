@@ -216,6 +216,21 @@ func TestHandleFileWithTemp(t *testing.T) {
 	}
 }
 
+func TestCopierRejectsInvalidEncryptedHash(t *testing.T) {
+	_, f := setupSendReceiveFolder(t)
+	f.Type = config.FolderTypeReceiveEncrypted
+	file := setupFile("file", []int{1}) // has unencrypted block hash
+
+	in := make(chan copyBlocksState, 1)
+	out := make(chan *sharedPullerState, 1)
+	must(t, f.handleFile(t.Context(), file, in))
+	close(in)
+	f.copierRoutine(t.Context(), in, make(chan pullBlockState, 1), out)
+	if err := (<-out).failed(); err == nil || !strings.Contains(err.Error(), "encrypted hash") {
+		t.Fatalf("expected encrypted hash error, got %v", err)
+	}
+}
+
 func TestCopierFinder(t *testing.T) {
 	// After diff between required and existing we should:
 	// Copy: 1, 2, 3, 4, 6, 7, 8
