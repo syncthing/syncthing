@@ -43,15 +43,19 @@ func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
 }
 
 // dhtRecordKey hashes the seed, raw device ID and big-endian time value.
-func dhtRecordKey(id protocol.DeviceID, timeValue uint64, siv *miscreant.Cipher) string {
+func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc *miscreant.Cipher) string {
 	input := make([]byte, len(dhtRecordKeySeed)+protocol.DeviceIDLength+8)
 	offset := copy(input, []byte(dhtRecordKeySeed)[:])
 	offset += copy(input[offset:], id[:])
 	binary.BigEndian.PutUint64(input[offset:], timeValue)
 	digest := sha256.Sum256(input[:])
 	res := digest[:]
-	if siv != nil {
-		res, _ = siv.Seal(nil, res)
+	if keyEnc != nil {
+		var err error
+		res, err = keyEnc.Seal(nil, res)
+		if err != nil {
+			panic("can't happen: " + err.Error())
+		}
 	}
 	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(res)
 }
@@ -68,7 +72,7 @@ func discoveryTimeValues(id protocol.DeviceID, now time.Time) []uint64 {
 }
 
 // encodeRecord returns a signed DHTRecord containing the payload
-func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer, aead cipher.AEAD) ([]byte, error) {
+func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recEnc cipher.AEAD) ([]byte, error) {
 	if err := protovalidate.Validate(payload); err != nil {
 		return nil, err
 	}
@@ -76,7 +80,7 @@ func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer, aead cipher
 	if err != nil {
 		return nil, err
 	}
-	signature, err := signPayload(key, bs)
+	signature, err := signPayload(certSigner, bs)
 	if err != nil {
 		return nil, err
 	}
@@ -90,10 +94,10 @@ func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer, aead cipher
 		return nil, err
 	}
 
-	if aead != nil {
-		nonce := make([]byte, aead.NonceSize())
+	if recEnc != nil {
+		nonce := make([]byte, recEnc.NonceSize())
 		rand.Read(nonce)
-		record.Payload = aead.Seal(nonce, nonce, record.Payload, nil)
+		record.Payload = recEnc.Seal(nonce, nonce, record.Payload, nil)
 		record.Version = discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED
 	}
 
@@ -101,7 +105,7 @@ func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer, aead cipher
 }
 
 // validateRecord verifies the signed record and binds it to its DHT key.
-func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, siv *miscreant.Cipher) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
+func validateRecord(key string, value []byte, now time.Time, recEnc cipher.AEAD, keyEnc *miscreant.Cipher) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
 	if len(value) > 8192 {
 		return nil, nil, errors.New("invalid discovery record size")
 	}
@@ -118,12 +122,12 @@ func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, s
 	bs := record.Payload
 	switch record.Version {
 	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED:
-		if aead == nil {
+		if recEnc == nil {
 			// no further checks can be done
 			return &record, nil, nil
 		}
 		// Decrypt record
-		dec, err := aead.Open(bs[:0], bs[:aead.NonceSize()], bs[aead.NonceSize():], nil)
+		dec, err := recEnc.Open(bs[:0], bs[:recEnc.NonceSize()], bs[recEnc.NonceSize():], nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -149,8 +153,9 @@ func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, s
 		return nil, nil, errors.New("sequence mismatch")
 	}
 
+	// The lookup key should match the device ID in the record
 	id := protocol.NewDeviceID(payload.Certificate)
-	if key != dhtRecordKey(id, payload.TimeValue, siv) {
+	if key != dhtRecordKey(id, payload.TimeValue, keyEnc) {
 		return nil, nil, errors.New("incorrect discovery record key")
 	}
 
