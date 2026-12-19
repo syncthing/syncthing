@@ -409,9 +409,8 @@ func withConnectionPair(b interface{ Fatal(...any) }, connUri string, h func(cli
 
 	cert := mustGetCert(b)
 	deviceId := protocol.NewDeviceID(cert.Certificate[0])
-	tlsCfg := tlsutil.SecureDefaultTLS13()
+	tlsCfg := tlsutil.SecureDefault("bench")
 	tlsCfg.Certificates = []tls.Certificate{cert}
-	tlsCfg.NextProtos = []string{"bench"}
 	tlsCfg.ClientAuth = tls.RequestClientCert
 	tlsCfg.SessionTicketsDisabled = true
 	tlsCfg.InsecureSkipVerify = true
