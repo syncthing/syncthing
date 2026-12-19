@@ -370,7 +370,7 @@ func (s *DHT) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addresses
 	now := time.Now()
 	var errs []error
 	for _, timeValue := range discoveryTimeValues(deviceID, now) {
-		key := dhtRecordKey(deviceID, timeValue, s.keyEnc)
+		key := recordIDForDevice(deviceID, timeValue, s.keyEnc)
 		slog.Debug("Look up record", "device", deviceID, "key", key)
 
 		value, err := s.ipfs.GetValue(ctx, key)
@@ -420,7 +420,7 @@ func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresse
 	if err != nil {
 		return err
 	}
-	key := lookupKey(recordSigner)
+	key := recordIDForSigner(recordSigner)
 	if err := s.ipfs.PutValue(ctx, key, value); err != nil {
 		return err
 	}

@@ -35,13 +35,13 @@ import (
 func TestDiscoveryKeyDerivation(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
 	const want = "/device/2vyNnGLAgAmKeSSu03FpPV40HGHpLhOfXICEPb3lwoA"
-	if got := dhtRecordKey(id, 42, nil); got != want {
+	if got := recordIDForDevice(id, 42, nil); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 
 	enc, _ := cipher.NewMiscreantSealer(&[32]byte{1, 2, 3})
 	const wantEnc = "/device/F4kJtF9kpZ4HGEGeSabEhvaoGHHRzztB-1dey1FD7ws"
-	if got := dhtRecordKey(id, 42, enc); got != wantEnc {
+	if got := recordIDForDevice(id, 42, enc); got != wantEnc {
 		t.Fatalf("got %s, want %s", got, wantEnc)
 	}
 }
@@ -75,7 +75,7 @@ func TestDiscoveryTimeValues(t *testing.T) {
 
 func TestDHTRecordNamespace(t *testing.T) {
 	id := protocol.NewDeviceID([]byte("test certificate"))
-	key := dhtRecordKey(id, discoveryTimeValue(id, time.Now()), nil)
+	key := recordIDForDevice(id, discoveryTimeValue(id, time.Now()), nil)
 	if key == "/device/"+id.String() {
 		t.Fatal("record key reveals device ID")
 	}
@@ -121,7 +121,7 @@ func TestDHTDiscoveryGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			key := dhtRecordKey(protocol.NewDeviceID(cert.Raw), 42, nil)
+			key := recordIDForDevice(protocol.NewDeviceID(cert.Raw), 42, nil)
 			if _, _, err := validateRecord(key, data, time.Unix(1700000000, 0), nil, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -274,7 +274,7 @@ func TestSignedRecord(t *testing.T) {
 		TimeValue:   discoveryTimeValue(id, now),
 	}
 	signer := cert.PrivateKey.(crypto.Signer)
-	key := dhtRecordKey(id, payload.TimeValue, nil)
+	key := recordIDForDevice(id, payload.TimeValue, nil)
 	recordSigner := recordSigningKey(id, payload.TimeValue, nil)
 	value, err := encodeRecord(payload, signer, recordSigner, nil)
 	if err != nil {
@@ -294,8 +294,8 @@ func TestSignedRecord(t *testing.T) {
 	}
 
 	for _, wrongKey := range []string{
-		dhtRecordKey(id, payload.TimeValue+1, nil),
-		dhtRecordKey(protocol.NewDeviceID([]byte("other")), payload.TimeValue, nil),
+		recordIDForDevice(id, payload.TimeValue+1, nil),
+		recordIDForDevice(protocol.NewDeviceID([]byte("other")), payload.TimeValue, nil),
 	} {
 		if _, _, err := validateRecord(wrongKey, value, now, nil, nil); err == nil {
 			t.Errorf("accepted record under incorrect key %q", wrongKey)
@@ -349,7 +349,7 @@ func TestEncryptedRecordVerification(t *testing.T) {
 		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()),
 		TimeValue:   period,
 	}
-	key := dhtRecordKey(id, period, keyEnc)
+	key := recordIDForDevice(id, period, keyEnc)
 	value, err := encodeRecord(payload, cert.PrivateKey.(crypto.Signer), recordSigningKey(id, period, keyEnc), recEnc)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +361,7 @@ func TestEncryptedRecordVerification(t *testing.T) {
 	if err != nil || got != nil {
 		t.Fatalf("relay validation: %v, %v", got, err)
 	}
-	for _, wrong := range []string{dhtRecordKey(id, period+1, keyEnc), "/device/short", "/device/enc/" + key[len("/device/"):]} {
+	for _, wrong := range []string{recordIDForDevice(id, period+1, keyEnc), "/device/short", "/device/enc/" + key[len("/device/"):]} {
 		if _, _, err := validateRecord(wrong, value, now, nil, nil); err == nil {
 			t.Errorf("relay accepted wrong key %q", wrong)
 		}

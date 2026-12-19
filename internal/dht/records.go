@@ -45,28 +45,33 @@ func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
 	return (uint64(now.Unix()) + binary.BigEndian.Uint64(id[:8])) / uint64(timeValueGranularity.Seconds()) //nolint:gosec // intentionally wraps
 }
 
-// The device ID and period are public in plaintext records. Only the
-// certificate signature authenticates the device.
+// recordSigningKey generates the record signing key, which also decides the
+// record lookup key. If keyEnc is nil the key is based only on public data (device
+// ID + time value); if keyEnc is set, it is used for generating the seed and
+// hence signing key.
 func recordSigningKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) ed25519.PrivateKey {
 	input := append([]byte(dhtRecordKeySeed), id[:]...)
 	seed := sha256.Sum256(binary.BigEndian.AppendUint64(input, timeValue))
 	if keyEnc != nil {
-		// Hash the deterministic AES-SIV output to a fixed-size seed.
 		seed = sha256.Sum256(keyEnc.Seal(seed[:]))
 	}
 	return ed25519.NewKeyFromSeed(seed[:])
 }
 
-func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) string {
-	return lookupKey(recordSigningKey(id, timeValue, keyEnc))
+// recordIDForDevice is the string ID used for lookups for the given device ID etc
+func recordIDForDevice(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) string {
+	key := recordSigningKey(id, timeValue, keyEnc)
+	return recordIDForSigner(key)
 }
 
-func lookupKey(signer ed25519.PrivateKey) string {
-	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(signer.Public().(ed25519.PublicKey))
+// recordIDForSigner is the string ID used for lookups for the given device ID-derived signing key
+func recordIDForSigner(key ed25519.PrivateKey) string {
+	keyStr := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	return "/" + dhtRecordNamespace + "/" + keyStr
 }
 
 // recordMessage includes the wire payload (possibly ciphertext), version,
-// expiry and device signature. Omit only the record signature itself.
+// expiry and device signature, in a deterministic format for signing.
 func recordMessage(record *discoproto.DHTRecord) ([]byte, error) {
 	unsigned := proto.CloneOf(record)
 	unsigned.RecordSignature = nil
@@ -200,7 +205,7 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 
 	// The lookup key should match the device ID in the record
 	id := protocol.NewDeviceID(payload.Certificate)
-	if key != dhtRecordKey(id, payload.TimeValue, keyEnc) {
+	if key != recordIDForDevice(id, payload.TimeValue, keyEnc) {
 		return nil, nil, errors.New("incorrect discovery record key")
 	}
 
