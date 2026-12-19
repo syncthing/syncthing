@@ -8,7 +8,6 @@ package dht
 
 import (
 	"crypto"
-	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -23,9 +22,10 @@ import (
 	"time"
 
 	"buf.build/go/protovalidate"
-	"github.com/miscreant/miscreant.go"
+	"github.com/syncthing/syncthing/internal/cipher"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
 	"github.com/syncthing/syncthing/lib/protocol"
+	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -43,7 +43,7 @@ func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
 }
 
 // dhtRecordKey hashes the seed, raw device ID and big-endian time value.
-func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc *miscreant.Cipher) string {
+func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) string {
 	input := make([]byte, len(dhtRecordKeySeed)+protocol.DeviceIDLength+8)
 	offset := copy(input, []byte(dhtRecordKeySeed)[:])
 	offset += copy(input[offset:], id[:])
@@ -51,11 +51,7 @@ func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc *miscreant.Ciph
 	digest := sha256.Sum256(input[:])
 	res := digest[:]
 	if keyEnc != nil {
-		var err error
-		res, err = keyEnc.Seal(nil, res)
-		if err != nil {
-			panic("can't happen: " + err.Error())
-		}
+		res = keyEnc.Seal(res)
 	}
 	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(res)
 }
@@ -72,7 +68,7 @@ func discoveryTimeValues(id protocol.DeviceID, now time.Time) []uint64 {
 }
 
 // encodeRecord returns a signed DHTRecord containing the payload
-func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recEnc cipher.AEAD) ([]byte, error) {
+func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recEnc cipher.Sealer) ([]byte, error) {
 	if err := protovalidate.Validate(payload); err != nil {
 		return nil, err
 	}
@@ -90,22 +86,21 @@ func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recE
 		Payload:   bs,
 		Signature: signature,
 	}
-	if err := protovalidate.Validate(record); err != nil {
-		return nil, err
-	}
 
 	if recEnc != nil {
-		nonce := make([]byte, recEnc.NonceSize())
-		rand.Read(nonce)
-		record.Payload = recEnc.Seal(nonce, nonce, record.Payload, nil)
+		record.Payload = recEnc.Seal(record.Payload)
 		record.Version = discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED
+	}
+
+	if err := protovalidate.Validate(record); err != nil {
+		return nil, err
 	}
 
 	return proto.Marshal(record)
 }
 
 // validateRecord verifies the signed record and binds it to its DHT key.
-func validateRecord(key string, value []byte, now time.Time, recEnc cipher.AEAD, keyEnc *miscreant.Cipher) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
+func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc cipher.Sealer) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
 	if len(value) > 8192 {
 		return nil, nil, errors.New("invalid discovery record size")
 	}
@@ -122,12 +117,15 @@ func validateRecord(key string, value []byte, now time.Time, recEnc cipher.AEAD,
 	bs := record.Payload
 	switch record.Version {
 	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED:
+		if len(bs) < chacha20poly1305.NonceSizeX+chacha20poly1305.Overhead {
+			return nil, nil, errors.New("impossibly short encrypted record")
+		}
 		if recEnc == nil {
 			// no further checks can be done
 			return &record, nil, nil
 		}
 		// Decrypt record
-		dec, err := recEnc.Open(bs[:0], bs[:recEnc.NonceSize()], bs[recEnc.NonceSize():], nil)
+		dec, err := recEnc.Open(bs)
 		if err != nil {
 			return nil, nil, err
 		}

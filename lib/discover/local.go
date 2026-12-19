@@ -9,8 +9,6 @@ package discover
 import (
 	"bytes"
 	"context"
-	"crypto/cipher"
-	cryptorand "crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -23,9 +21,9 @@ import (
 	"time"
 
 	"github.com/thejerf/suture/v4"
-	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/syncthing/syncthing/internal/cipher"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/beacon"
@@ -39,7 +37,7 @@ type localClient struct {
 	*suture.Supervisor
 	*cache
 
-	aead     cipher.AEAD
+	aead     cipher.Sealer
 	myID     protocol.DeviceID
 	addrList AddressLister
 	name     string
@@ -72,7 +70,7 @@ func NewLocal(id protocol.DeviceID, addr string, addrList AddressLister, evLogge
 
 	if encryptionKey != nil {
 		var err error
-		c.aead, err = chacha20poly1305.NewX(encryptionKey[:])
+		c.aead, err = cipher.NewChachaSealer(encryptionKey)
 		if err != nil {
 			return nil, err
 		}
@@ -154,10 +152,8 @@ func (c *localClient) announcementPkt(instanceID int64, msg []byte) ([]byte, boo
 
 	// Encrypted packets carry the nonce before the authenticated ciphertext.
 	msg = binary.BigEndian.AppendUint32(msg, encryptedMagic)
-	nonce := make([]byte, c.aead.NonceSize())
-	cryptorand.Read(nonce)
-	msg = append(msg, nonce...)
-	return c.aead.Seal(msg, nonce, bs, nil), true
+	msg = append(msg, c.aead.Seal(bs)...)
+	return msg, true
 }
 
 // announcementPayload accepts only the configured wire format.
@@ -165,12 +161,8 @@ func (c *localClient) announcementPayload(magic uint32, payload []byte) ([]byte,
 	if c.aead == nil {
 		return payload, magic == Magic
 	}
-	if magic != encryptedMagic || len(payload) < c.aead.NonceSize()+c.aead.Overhead() {
-		return nil, false
-	}
-	n := c.aead.NonceSize()
-	bs, err := c.aead.Open(nil, payload[:n], payload[n:], nil)
-	return bs, err == nil
+	res, err := c.aead.Open(payload)
+	return res, err == nil
 }
 
 func (c *localClient) sendLocalAnnouncements(ctx context.Context) error {

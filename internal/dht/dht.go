@@ -9,7 +9,6 @@ package dht
 import (
 	"context"
 	stdcrypto "crypto"
-	"crypto/cipher"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,11 +34,10 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	quic "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	"github.com/libp2p/go-libp2p/p2p/transport/quicreuse"
-	"github.com/miscreant/miscreant.go"
 	ma "github.com/multiformats/go-multiaddr"
 	quicgo "github.com/quic-go/quic-go"
-	"golang.org/x/crypto/chacha20poly1305"
 
+	"github.com/syncthing/syncthing/internal/cipher"
 	"github.com/syncthing/syncthing/internal/db"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
 	"github.com/syncthing/syncthing/internal/slogutil"
@@ -123,8 +121,8 @@ type DHT struct {
 	host   host.Host
 	ipfs   *kad.IpfsDHT
 	values *db.Typed
-	recEnc cipher.AEAD       // encrypts records, XChaCha20-Poly1305
-	keyEnc *miscreant.Cipher // encrypts lookup keys, AES-SIV
+	recEnc cipher.Sealer // encrypts records, XChaCha20-Poly1305
+	keyEnc cipher.Sealer // encrypts lookup keys, AES-SIV
 }
 
 func NewSyncthingDHT(options Options) (*DHT, error) {
@@ -138,16 +136,16 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 		return nil, errors.New("client only or forced server, pick one")
 	}
 
-	var recEnc cipher.AEAD
-	var keyEnc *miscreant.Cipher
+	var recEnc cipher.Sealer
+	var keyEnc cipher.Sealer
 	if options.EncryptionKey != nil {
 		var err error
-		recEnc, err = chacha20poly1305.NewX(options.EncryptionKey[:])
+		recEnc, err = cipher.NewChachaSealer(options.EncryptionKey)
 		if err != nil {
 			return nil, err
 		}
 
-		keyEnc, err = miscreant.NewAESCMACSIV(options.EncryptionKey[:])
+		keyEnc, err = cipher.NewMiscreantSealer(options.EncryptionKey)
 		if err != nil {
 			return nil, err
 		}
@@ -389,6 +387,10 @@ func (s *DHT) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addresses
 		_, payload, err := validateRecord(key, value, now, s.recEnc, s.keyEnc)
 		if err != nil {
 			errs = append(errs, err)
+			continue
+		} else if payload == nil {
+			// encrypted record that looks valid but we can't decrypt it
+			errs = append(errs, errors.New("encrypted record with unknown key"))
 			continue
 		}
 		slog.DebugContext(ctx, "Got DHT result", "device", deviceID, "key", key, "expires", payload.ExpiresUnix)
