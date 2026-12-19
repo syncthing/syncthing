@@ -18,6 +18,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -242,6 +243,9 @@ type dhtRecordValidator struct{}
 
 func (dhtRecordValidator) Validate(key string, value []byte) error {
 	_, _, err := validateRecord(key, value, time.Now(), nil, nil)
+	if err != nil {
+		slog.Info("Rejecting DHT record in validate", "key", key, "error", err)
+	}
 	return err
 }
 
@@ -252,6 +256,9 @@ func (dhtRecordValidator) Select(key string, values [][]byte) (int, error) {
 	now := time.Now()
 	for i, value := range values {
 		record, _, err := validateRecord(key, value, now, nil, nil)
+		if err != nil {
+			slog.Info("Rejecting DHT record in select", "key", key, "error", err)
+		}
 		if err == nil && (idx == -1 || record.ExpiresUnix > best) {
 			idx, best = i, record.ExpiresUnix
 		}
