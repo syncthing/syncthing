@@ -424,7 +424,7 @@ func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresse
 		return err
 	}
 
-	slog.Debug("Announced record", "key", key)
+	slog.Debug("Announced record", "key", key, "expires", r.ExpiresUnix)
 
 	return nil
 }
