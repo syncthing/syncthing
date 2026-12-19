@@ -73,9 +73,14 @@ func (DHTRecordVersion) EnumDescriptor() ([]byte, []int) {
 
 // DHTRecord is the discovery payload signed by the device ID certificate.
 type DHTRecord struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Version  DHTRecordVersion       `protobuf:"varint,1,opt,name=version,proto3,enum=discoproto.DHTRecordVersion" json:"version,omitempty"`
-	Sequence uint64                 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Record version, either plaintext or encrypted.
+	Version DHTRecordVersion `protobuf:"varint,1,opt,name=version,proto3,enum=discoproto.DHTRecordVersion" json:"version,omitempty"`
+	// Timestamp in Unix epoch seconds when the record ceases to be valid.
+	// Also, de facto sequencing for records -- a newly published record must
+	// have an expiry time later than the previous record. Must match the
+	// payload.expires_unix field.
+	ExpiresUnix uint64 `protobuf:"varint,2,opt,name=expires_unix,json=expiresUnix,proto3" json:"expires_unix,omitempty"`
 	// Payload is the protobuf marshalled DHTPayload
 	Payload []byte `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
 	// Signature is the signature of the payload by the certificate inside the
@@ -122,9 +127,9 @@ func (x *DHTRecord) GetVersion() DHTRecordVersion {
 	return DHTRecordVersion_DHT_RECORD_VERSION_UNSPECIFIED
 }
 
-func (x *DHTRecord) GetSequence() uint64 {
+func (x *DHTRecord) GetExpiresUnix() uint64 {
 	if x != nil {
-		return x.Sequence
+		return x.ExpiresUnix
 	}
 	return 0
 }
@@ -225,10 +230,10 @@ var File_discoproto_dht_proto protoreflect.FileDescriptor
 const file_discoproto_dht_proto_rawDesc = "" +
 	"\n" +
 	"\x14discoproto/dht.proto\x12\n" +
-	"discoproto\x1a\x1bbuf/validate/validate.proto\"\xab\x01\n" +
+	"discoproto\x1a\x1bbuf/validate/validate.proto\"\xb2\x01\n" +
 	"\tDHTRecord\x126\n" +
-	"\aversion\x18\x01 \x01(\x0e2\x1c.discoproto.DHTRecordVersionR\aversion\x12\x1a\n" +
-	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\"\n" +
+	"\aversion\x18\x01 \x01(\x0e2\x1c.discoproto.DHTRecordVersionR\aversion\x12!\n" +
+	"\fexpires_unix\x18\x02 \x01(\x04R\vexpiresUnix\x12\"\n" +
 	"\apayload\x18\x03 \x01(\fB\b\xbaH\x05z\x03\x18\x80 R\apayload\x12&\n" +
 	"\tsignature\x18\x04 \x01(\fB\b\xbaH\x05z\x03\x18\x80\bR\tsignature\"\xa9\x01\n" +
 	"\n" +

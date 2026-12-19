@@ -158,11 +158,18 @@ func (c *localClient) announcementPkt(instanceID int64, msg []byte) ([]byte, boo
 
 // announcementPayload accepts only the configured wire format.
 func (c *localClient) announcementPayload(magic uint32, payload []byte) ([]byte, bool) {
-	if c.aead == nil {
-		return payload, magic == Magic
+	switch magic {
+	case Magic:
+		return payload, true
+	case encryptedMagic:
+		if c.aead == nil {
+			return nil, false
+		}
+		res, err := c.aead.Open(payload)
+		return res, err == nil
+	default:
+		return nil, false
 	}
-	res, err := c.aead.Open(payload)
-	return res, err == nil
 }
 
 func (c *localClient) sendLocalAnnouncements(ctx context.Context) error {

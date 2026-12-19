@@ -41,7 +41,7 @@ func TestDiscoveryKeyDerivation(t *testing.T) {
 	}
 
 	enc, _ := cipher.NewMiscreantSealer(&[32]byte{1, 2, 3})
-	const wantEnc = "/device/6hCUVCCRVUrTnhHdt18D3FNvpslKbO8l5YeLhI7moRXnTMUmxCKVsw4JYBqFPAuz"
+	const wantEnc = "/device/enc/6hCUVCCRVUrTnhHdt18D3FNvpslKbO8l5YeLhI7moRXnTMUmxCKVsw4JYBqFPAuz"
 	if got := dhtRecordKey(id, 42, enc); got != wantEnc {
 		t.Fatalf("got %s, want %s", got, want)
 	}

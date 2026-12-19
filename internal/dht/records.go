@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"buf.build/go/protovalidate"
@@ -32,9 +33,10 @@ import (
 const (
 	MaxRecordLifetime = 2 * time.Hour
 
-	dhtSignatureDomain = "syncthing-dht-discovery-v1\x00"
-	dhtRecordKeySeed   = "syncthing-dht-record-key-v1\x00"
-	dhtRecordNamespace = "device"
+	dhtSignatureDomain    = "syncthing-dht-discovery-v1\x00"
+	dhtRecordKeySeed      = "syncthing-dht-record-key-v1\x00"
+	dhtRecordNamespace    = "device"
+	dhtEncryptedNamespace = dhtRecordNamespace + "/enc"
 )
 
 // discoveryTimeValue staggers daily rotation across devices.
@@ -50,10 +52,12 @@ func dhtRecordKey(id protocol.DeviceID, timeValue uint64, keyEnc cipher.Sealer) 
 	binary.BigEndian.PutUint64(input[offset:], timeValue)
 	digest := sha256.Sum256(input[:])
 	res := digest[:]
+	namespace := dhtRecordNamespace
 	if keyEnc != nil {
 		res = keyEnc.Seal(res)
+		namespace = dhtEncryptedNamespace
 	}
-	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(res)
+	return "/" + namespace + "/" + base64.RawURLEncoding.EncodeToString(res)
 }
 
 // discoveryTimeValues includes the previous period while an announcement
@@ -81,10 +85,10 @@ func encodeRecord(payload *discoproto.DHTPayload, certSigner crypto.Signer, recE
 		return nil, err
 	}
 	record := &discoproto.DHTRecord{
-		Version:   discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT,
-		Sequence:  payload.ExpiresUnix,
-		Payload:   bs,
-		Signature: signature,
+		Version:     discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT,
+		ExpiresUnix: payload.ExpiresUnix,
+		Payload:     bs,
+		Signature:   signature,
 	}
 
 	if recEnc != nil {
@@ -114,11 +118,25 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 		return nil, nil, err
 	}
 
+	// It should not have expired. We also check the expiry is not in the
+	// far future, while keeping some leeway for increasing the expiry time
+	// in the future.
+	if record.ExpiresUnix > math.MaxInt64 {
+		return nil, nil, errors.New("invalid discovery expiration")
+	}
+	expires := time.Unix(int64(record.ExpiresUnix), 0)
+	if now.After(expires) || expires.After(now.Add(4*MaxRecordLifetime)) {
+		return nil, nil, errors.New("invalid discovery expiration")
+	}
+
 	bs := record.Payload
 	switch record.Version {
 	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_ENCRYPTED:
 		if len(bs) < chacha20poly1305.NonceSizeX+chacha20poly1305.Overhead {
 			return nil, nil, errors.New("impossibly short encrypted record")
+		}
+		if !strings.HasPrefix(key, "/"+dhtEncryptedNamespace+"/") {
+			return nil, nil, errors.New("encrypted record in unencrypted namespace")
 		}
 		if recEnc == nil {
 			// no further checks can be done
@@ -132,6 +150,9 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 		bs = dec
 		// verified below
 	case discoproto.DHTRecordVersion_DHT_RECORD_VERSION_PLAINTEXT:
+		if strings.HasPrefix(key, "/"+dhtEncryptedNamespace+"/") {
+			return nil, nil, errors.New("plaintext record in encrypted namespace")
+		}
 		// verified below
 	default:
 		return nil, nil, fmt.Errorf("unknown record version %v", record.Version)
@@ -146,8 +167,8 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 		return nil, nil, err
 	}
 
-	// The record sequence should match the signed expires value
-	if record.Sequence != payload.ExpiresUnix {
+	// The record expires value should match the signed expires value
+	if record.ExpiresUnix != payload.ExpiresUnix {
 		return nil, nil, errors.New("sequence mismatch")
 	}
 
@@ -165,17 +186,6 @@ func validateRecord(key string, value []byte, now time.Time, recEnc, keyEnc ciph
 	// ... and verify that it signed the record
 	if err := checkSignature(cert, bs, record.Signature); err != nil {
 		return nil, nil, fmt.Errorf("invalid discovery signature: %w", err)
-	}
-
-	// It should not have expired. We also check the expiry is not in the
-	// far future, while keeping some leeway for increasing the expiry time
-	// in the future.
-	if payload.ExpiresUnix > math.MaxInt64 {
-		return nil, nil, errors.New("invalid discovery expiration")
-	}
-	expires := time.Unix(int64(payload.ExpiresUnix), 0)
-	if now.After(expires) || expires.After(now.Add(4*MaxRecordLifetime)) {
-		return nil, nil, errors.New("invalid discovery expiration")
 	}
 
 	return &record, &payload, nil
@@ -241,8 +251,8 @@ func (dhtRecordValidator) Select(key string, values [][]byte) (int, error) {
 	now := time.Now()
 	for i, value := range values {
 		record, _, err := validateRecord(key, value, now, nil, nil)
-		if err == nil && (idx == -1 || record.Sequence > best) {
-			idx, best = i, record.Sequence
+		if err == nil && (idx == -1 || record.ExpiresUnix > best) {
+			idx, best = i, record.ExpiresUnix
 		}
 	}
 	if idx == -1 {

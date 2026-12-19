@@ -15,9 +15,11 @@ message DHTRecord {
   // Record version, either plaintext or encrypted.
   DHTRecordVersion version = 1;
 
-  // Sequence number, must strictly increase for each announcement and must
-  // match the payload.expires_unix field.
-  uint64 sequence = 2;
+  // Timestamp in Unix epoch seconds when the record ceases to be valid.
+  // Also, de facto sequencing for records -- a newly published record must
+  // have an expiry time later than the previous record. Must match the
+  // payload.expires_unix field.
+  uint64 expires_unix = 2;
 
   // Payload is the protobuf marshalled DHTPayload
   bytes payload = 3 [(buf.validate.field).bytes.max_len = 4096];
