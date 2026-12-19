@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"buf.build/go/protovalidate"
+	"github.com/miscreant/miscreant.go"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
 	"github.com/syncthing/syncthing/lib/protocol"
 	"google.golang.org/protobuf/proto"
@@ -42,14 +43,17 @@ func discoveryTimeValue(id protocol.DeviceID, now time.Time) uint64 {
 }
 
 // dhtRecordKey hashes the seed, raw device ID and big-endian time value.
-func dhtRecordKey(id protocol.DeviceID, timeValue uint64, addl []byte) string {
+func dhtRecordKey(id protocol.DeviceID, timeValue uint64, siv *miscreant.Cipher) string {
 	input := make([]byte, len(dhtRecordKeySeed)+protocol.DeviceIDLength+8)
 	offset := copy(input, []byte(dhtRecordKeySeed)[:])
 	offset += copy(input[offset:], id[:])
 	binary.BigEndian.PutUint64(input[offset:], timeValue)
-	input = append(input, addl...)
 	digest := sha256.Sum256(input[:])
-	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(digest[:])
+	res := digest[:]
+	if siv != nil {
+		res, _ = siv.Seal(nil, res)
+	}
+	return "/" + dhtRecordNamespace + "/" + base64.RawURLEncoding.EncodeToString(res)
 }
 
 // discoveryTimeValues includes the previous period while an announcement
@@ -97,7 +101,7 @@ func encodeRecord(payload *discoproto.DHTPayload, key crypto.Signer, aead cipher
 }
 
 // validateRecord verifies the signed record and binds it to its DHT key.
-func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, addl []byte) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
+func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, siv *miscreant.Cipher) (*discoproto.DHTRecord, *discoproto.DHTPayload, error) {
 	if len(value) > 8192 {
 		return nil, nil, errors.New("invalid discovery record size")
 	}
@@ -146,7 +150,7 @@ func validateRecord(key string, value []byte, now time.Time, aead cipher.AEAD, a
 	}
 
 	id := protocol.NewDeviceID(payload.Certificate)
-	if key != dhtRecordKey(id, payload.TimeValue, addl) {
+	if key != dhtRecordKey(id, payload.TimeValue, siv) {
 		return nil, nil, errors.New("incorrect discovery record key")
 	}
 

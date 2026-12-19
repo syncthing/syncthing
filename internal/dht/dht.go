@@ -10,7 +10,6 @@ import (
 	"context"
 	stdcrypto "crypto"
 	"crypto/cipher"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,6 +35,7 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	quic "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	"github.com/libp2p/go-libp2p/p2p/transport/quicreuse"
+	"github.com/miscreant/miscreant.go"
 	ma "github.com/multiformats/go-multiaddr"
 	quicgo "github.com/quic-go/quic-go"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -115,7 +115,7 @@ type Options struct {
 	// Max number of allowed peer connections per subnet, zero for default
 	MaxConnectionsPerSubnet int
 
-	// Optional XChaCha20 key for discovery encryption
+	// Optional key for discovery encryption
 	EncryptionKey *[32]byte
 }
 
@@ -123,8 +123,8 @@ type DHT struct {
 	host   host.Host
 	ipfs   *kad.IpfsDHT
 	values *db.Typed
-	aead   cipher.AEAD
-	la     []byte
+	recEnc cipher.AEAD       // encrypts records, XChaCha20-Poly1305
+	keyEnc *miscreant.Cipher // encrypts lookup keys, AES-SIV
 }
 
 func NewSyncthingDHT(options Options) (*DHT, error) {
@@ -138,16 +138,19 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 		return nil, errors.New("client only or forced server, pick one")
 	}
 
-	var aead cipher.AEAD
-	var la []byte
+	var recEnc cipher.AEAD
+	var keyEnc *miscreant.Cipher
 	if options.EncryptionKey != nil {
 		var err error
-		aead, err = chacha20poly1305.NewX(options.EncryptionKey[:])
+		recEnc, err = chacha20poly1305.NewX(options.EncryptionKey[:])
 		if err != nil {
 			return nil, err
 		}
-		h := sha256.Sum256(options.EncryptionKey[:])
-		la = h[:]
+
+		keyEnc, err = miscreant.NewAESCMACSIV(options.EncryptionKey[:])
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	peers := make([]peer.AddrInfo, 0, len(options.BootstrapPeers))
@@ -322,8 +325,8 @@ func NewSyncthingDHT(options Options) (*DHT, error) {
 		host:   h,
 		ipfs:   d,
 		values: options.ValueDatastore,
-		aead:   aead,
-		la:     la,
+		recEnc: recEnc,
+		keyEnc: keyEnc,
 	}, nil
 }
 
@@ -369,7 +372,7 @@ func (s *DHT) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addresses
 	now := time.Now()
 	var errs []error
 	for _, timeValue := range discoveryTimeValues(deviceID, now) {
-		key := dhtRecordKey(deviceID, timeValue, s.la)
+		key := dhtRecordKey(deviceID, timeValue, s.keyEnc)
 		slog.Debug("Look up record", "device", deviceID, "key", key)
 
 		value, err := s.ipfs.GetValue(ctx, key)
@@ -383,7 +386,7 @@ func (s *DHT) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addresses
 			}
 			continue
 		}
-		_, payload, err := validateRecord(key, value, now, s.aead, s.la)
+		_, payload, err := validateRecord(key, value, now, s.recEnc, s.keyEnc)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -410,11 +413,11 @@ func (s *DHT) Announce(ctx context.Context, deviceID protocol.DeviceID, addresse
 		ExpiresUnix: uint64(now.Add(MaxRecordLifetime).Unix()), //nolint:gosec // does not wrap
 		TimeValue:   timeValue,
 	}
-	value, err := encodeRecord(r, privateKey, s.aead)
+	value, err := encodeRecord(r, privateKey, s.recEnc)
 	if err != nil {
 		return err
 	}
-	key := dhtRecordKey(deviceID, timeValue, s.la)
+	key := dhtRecordKey(deviceID, timeValue, s.keyEnc)
 	if err := s.ipfs.PutValue(ctx, key, value); err != nil {
 		return err
 	}

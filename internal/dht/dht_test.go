@@ -26,6 +26,7 @@ import (
 	"buf.build/go/protovalidate"
 	record "github.com/libp2p/go-libp2p-record"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/miscreant/miscreant.go"
 	"github.com/syncthing/syncthing/internal/gen/discoproto"
 	"github.com/syncthing/syncthing/lib/protocol"
 	"github.com/syncthing/syncthing/lib/tlsutil"
@@ -38,8 +39,11 @@ func TestDiscoveryKeyDerivation(t *testing.T) {
 	if got := dhtRecordKey(id, 42, nil); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
-	const wantEnc = "/device/eHwj6ECsg6tfIaGcrZalCT-P_G8RcCPSifEJAiSpGUo"
-	if got := dhtRecordKey(id, 42, []byte{1, 2, 3}); got != wantEnc {
+
+	key := [32]byte{1, 2, 3}
+	siv, _ := miscreant.NewAESCMACSIV(key[:])
+	const wantEnc = "/device/6hCUVCCRVUrTnhHdt18D3FNvpslKbO8l5YeLhI7moRXnTMUmxCKVsw4JYBqFPAuz"
+	if got := dhtRecordKey(id, 42, siv); got != wantEnc {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
