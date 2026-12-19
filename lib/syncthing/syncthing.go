@@ -353,8 +353,7 @@ func (a *App) handleMainServiceError(err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	var fatalErr *svcutil.FatalErr
-	if errors.As(err, &fatalErr) {
+	if fatalErr, ok := errors.AsType[*svcutil.FatalErr](err); ok {
 		a.exitStatus = fatalErr.Status
 		a.err = fatalErr.Err
 		return

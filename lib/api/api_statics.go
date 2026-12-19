@@ -43,7 +43,7 @@ func newStaticsServer(theme, assetDir string) *staticsServer {
 	seen := make(map[string]struct{})
 	// Load themes from compiled in assets.
 	for file := range auto.Assets() {
-		theme := strings.Split(file, "/")[0]
+		theme, _, _ := strings.Cut(file, "/")
 		if _, ok := seen[theme]; !ok {
 			seen[theme] = struct{}{}
 			s.availableThemes = append(s.availableThemes, theme)

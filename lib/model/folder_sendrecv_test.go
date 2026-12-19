@@ -1097,8 +1097,7 @@ func TestPullCaseOnlyPerformFinish(t *testing.T) {
 	default:
 	}
 
-	var caseErr *fs.CaseConflictError
-	if !errors.As(err, &caseErr) {
+	if _, ok := errors.AsType[*fs.CaseConflictError](err); !ok {
 		t.Error("Expected case conflict error, got", err)
 	}
 }

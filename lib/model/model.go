@@ -1468,8 +1468,7 @@ func (m *model) ccHandleFolders(folders []protocol.Folder, deviceCfg config.Devi
 			if sameError {
 				slog.Debug(msg, cfg.LogAttr(), deviceID.LogAttr(), slogutil.Error(err))
 			} else {
-				var rerr *redactedError
-				if errors.As(err, &rerr) {
+				if rerr, ok := errors.AsType[*redactedError](err); ok {
 					err = rerr.redacted
 				}
 				m.evLogger.Log(events.Failure, err.Error())
