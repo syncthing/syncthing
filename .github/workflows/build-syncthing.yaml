@@ -146,6 +146,25 @@ jobs:
           go version
           go run build.go test
 
+      - name: Test case folding on APFS or NTFS
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        env:
+          STFSTESTIMAGES: "1"
+        run: go test -v -count=1 -short -run '^TestMountCasefold$' ./lib/fs
+
+      # Linux needs root to mount the images. Only elevate the test binary.
+      - name: Test case folding on ext4 and f2fs
+        if: runner.os == 'Linux'
+        env:
+          STFSTESTIMAGES: "1"
+        run: |
+          if sudo modprobe f2fs; then
+            sudo apt-get update
+            sudo apt-get install -y f2fs-tools
+          fi
+          go test -v -count=1 -run '^TestMountCasefold$/^(ext4|f2fs)$' \
+            -exec 'sudo -n --preserve-env=STFSTESTIMAGES' ./lib/fs
+
   #
   # The basic checks job is a virtual one that depends on the matrix tests,
   # the correctness checks, and various builds that we always do. This makes
