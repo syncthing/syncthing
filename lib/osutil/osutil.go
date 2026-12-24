@@ -40,13 +40,13 @@ func RenameOrCopy(method fs.CopyRangeMethod, src, dst fs.Filesystem, from, to st
 		if src.Type() == dst.Type() {
 			commonPrefix := fs.CommonPrefix(src.URI(), dst.URI())
 			if len(commonPrefix) > 0 {
-				commonFs := fs.NewFilesystem(src.Type(), commonPrefix)
-				err := commonFs.Rename(
-					filepath.Join(strings.TrimPrefix(src.URI(), commonPrefix), from),
-					filepath.Join(strings.TrimPrefix(dst.URI(), commonPrefix), to),
-				)
-				if err == nil {
-					return nil
+				srcDir, srcErr := filepath.Rel(commonPrefix, src.URI())
+				dstDir, dstErr := filepath.Rel(commonPrefix, dst.URI())
+				if srcErr == nil && dstErr == nil {
+					commonFs := fs.NewFilesystem(src.Type(), commonPrefix)
+					if err := commonFs.Rename(filepath.Join(srcDir, from), filepath.Join(dstDir, to)); err == nil {
+						return nil
+					}
 				}
 			}
 		}

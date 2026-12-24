@@ -30,6 +30,13 @@ func setup(t *testing.T) (*BasicFilesystem, string) {
 	return newBasicFilesystem(dir), dir
 }
 
+func TestMkdirAllMissingRootTraversal(t *testing.T) {
+	missing := newBasicFilesystem(filepath.Join(t.TempDir(), "missing"))
+	if err := missing.MkdirAll(filepath.FromSlash("../outside"), 0o700); !errors.Is(err, errPathTraversingUpwards) {
+		t.Errorf("traversal with missing root: %v", err)
+	}
+}
+
 func TestChmodFile(t *testing.T) {
 	fs, dir := setup(t)
 	path := filepath.Join(dir, "file")
@@ -166,18 +173,40 @@ func TestCreate(t *testing.T) {
 	fs, dir := setup(t)
 	path := filepath.Join(dir, "file")
 
+	if _, err := os.Stat(fs.rootPath); err != nil {
+		t.Errorf("%s does not exists", fs.rootPath)
+	}
 	if _, err := os.Stat(path); err == nil {
-		t.Errorf("exists?")
+		t.Errorf("%s exists", path)
 	}
 
 	fd, err := fs.Create("file")
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	fd.Close()
 
 	if _, err := os.Stat(path); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCreateNested(t *testing.T) {
+	fs, dir := setup(t)
+	if err := fs.Mkdir("sub", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join("sub", "file")
+	if err := WriteFile(fs, name, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := fs.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Size() != 0 {
+		t.Fatalf("expected truncated file, got %v, %v", info, err)
 	}
 }
 
@@ -277,69 +306,9 @@ func TestNames(t *testing.T) {
 	}
 }
 
-func TestGlob(t *testing.T) {
-	// Tests that all names are without the root directory.
-	fs, _ := setup(t)
-
-	for _, dirToCreate := range []string{
-		filepath.Join("a", "test", "b"),
-		filepath.Join("a", "best", "b"),
-		filepath.Join("a", "best", "c"),
-	} {
-		if err := fs.MkdirAll(dirToCreate, 0o777); err != nil {
-			t.Error(err)
-		}
-	}
-
-	testCases := []struct {
-		pattern string
-		matches []string
-	}{
-		{
-			filepath.Join("a", "?est", "?"),
-			[]string{
-				filepath.Join("a", "test", "b"),
-				filepath.Join("a", "best", "b"),
-				filepath.Join("a", "best", "c"),
-			},
-		},
-		{
-			filepath.Join("a", "?est", "b"),
-			[]string{
-				filepath.Join("a", "test", "b"),
-				filepath.Join("a", "best", "b"),
-			},
-		},
-		{
-			filepath.Join("a", "best", "?"),
-			[]string{
-				filepath.Join("a", "best", "b"),
-				filepath.Join("a", "best", "c"),
-			},
-		},
-	}
-
-	for _, testCase := range testCases {
-		results, err := fs.Glob(testCase.pattern)
-		slices.Sort(results)
-		slices.Sort(testCase.matches)
-		if err != nil {
-			t.Error(err)
-		}
-		if len(results) != len(testCase.matches) {
-			t.Errorf("result count mismatch")
-		}
-		for i := range testCase.matches {
-			if results[i] != testCase.matches[i] {
-				t.Errorf("%s != %s", results[i], testCase.matches[i])
-			}
-		}
-	}
-}
-
 func TestUsage(t *testing.T) {
 	fs, _ := setup(t)
-	usage, err := fs.Usage(".")
+	usage, err := fs.Usage()
 	if err != nil {
 		if build.IsNetBSD || build.IsOpenBSD || build.IsSolaris || build.IsIllumos {
 			t.Skip()
@@ -460,7 +429,8 @@ func TestRooted(t *testing.T) {
 		}
 
 		for _, tc := range cases {
-			extraCases = append(extraCases,
+			extraCases = append(
+				extraCases,
 				// Add case where root is backslashed, rel is forward slashed
 				testcase{
 					root:   filepath.FromSlash(tc.root),
@@ -489,7 +459,7 @@ func TestRooted(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		fs := BasicFilesystem{root: tc.root}
+		fs := BasicFilesystem{rootPath: tc.root}
 		res, err := fs.rooted(tc.rel)
 		if tc.ok {
 			if err != nil {
@@ -530,8 +500,8 @@ func TestNewBasicFilesystem(t *testing.T) {
 
 	for _, testCase := range testCases {
 		fs := newBasicFilesystem(testCase.input)
-		if fs.root != testCase.expectedRoot {
-			t.Errorf("root %q != %q", fs.root, testCase.expectedRoot)
+		if fs.rootPath != testCase.expectedRoot {
+			t.Errorf("root %q != %q", fs.rootPath, testCase.expectedRoot)
 		}
 		if fs.URI() != testCase.expectedURI {
 			t.Errorf("uri %q != %q", fs.URI(), testCase.expectedURI)
@@ -539,8 +509,8 @@ func TestNewBasicFilesystem(t *testing.T) {
 	}
 
 	fs := newBasicFilesystem("relative/path")
-	if fs.root == "relative/path" || !strings.HasPrefix(fs.root, string(PathSeparator)) {
-		t.Errorf(`newBasicFilesystem("relative/path").root == %q, expected absolutification`, fs.root)
+	if fs.rootPath == "relative/path" || !strings.HasPrefix(fs.rootPath, string(PathSeparator)) {
+		t.Errorf(`newBasicFilesystem("relative/path").root == %q, expected absolutification`, fs.rootPath)
 	}
 }
 
@@ -550,7 +520,7 @@ func TestRel(t *testing.T) {
 		abs         string
 		expectedRel string
 	}{
-		{"/", "/", ""},
+		{"/", "/", "."},
 		{"/", "/test", "test"},
 		{"/", "/Test", "Test"},
 		{"/Test", "/Test/test", "test"},
@@ -564,15 +534,116 @@ func TestRel(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		if res := rel(tc.abs, tc.root); res != tc.expectedRel {
+		if res, _ := filepath.Rel(tc.root, tc.abs); res != tc.expectedRel {
 			t.Errorf(`rel("%v", "%v") == "%v", expected "%v"`, tc.abs, tc.root, res, tc.expectedRel)
 		}
 	}
 }
 
+func TestOpenFileNoFollow(t *testing.T) {
+	if build.IsWindows {
+		t.Skip("Unix no-follow semantics")
+	}
+	fs, dir := setup(t)
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.CreateSymlink("target", "link"); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := fs.Create("link"); err == nil {
+		file.Close()
+		t.Fatal("Create followed link")
+	}
+	if err := WriteFile(fs, "link", []byte("changed"), 0o600); err == nil {
+		t.Fatal("WriteFile followed link")
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "original" {
+		t.Fatalf("unexpected target contents: %q, %v", data, err)
+	}
+	if file, err := fs.OpenFile("link", OptReadWrite|OptCreate|OptExclusive|OptTruncate, 0o600); err == nil {
+		file.Close()
+		t.Fatal("Create followed link")
+	}
+	if file, err := fs.Open("link"); err == nil {
+		file.Close()
+		t.Fatal("Open followed link")
+	}
+	file, err := fs.OpenFile("link", OptFollow|OptReadOnly, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || info.Size() != int64(len("original")) {
+		t.Fatalf("unexpected target: %v, %v", info, err)
+	}
+}
+
+func TestRootedOperations(t *testing.T) {
+	fs, dir := setup(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Skip(err)
+	}
+	name := filepath.Join("link", "file")
+	if file, err := fs.Create(name); err == nil {
+		file.Close()
+		t.Error("Create followed parent outside root")
+	}
+	if file, err := fs.Open(name); err == nil {
+		file.Close()
+		t.Error("Open followed parent outside root")
+	}
+	if _, err := fs.GetXattr(name, testXattrFilter{}); err == nil {
+		t.Error("GetXattr followed parent outside root")
+	}
+	if err := fs.SetXattr(name, nil, testXattrFilter{}); err == nil {
+		t.Error("SetXattr followed parent outside root")
+	}
+	if err := fs.MkdirAll(filepath.Join("link", "dir"), 0o700); err == nil {
+		t.Error("MkdirAll followed parent outside root")
+	}
+	if err := fs.Remove(name); err == nil {
+		t.Error("Remove followed parent outside root")
+	}
+}
+
+func TestXattrSymlink(t *testing.T) {
+	if build.IsWindows {
+		t.Skip("no symlinks")
+	}
+	fs, dir := setup(t)
+	if err := os.WriteFile(filepath.Join(dir, "target"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.CreateSymlink("target", "link"); err != nil {
+		t.Fatal(err)
+	}
+	attrs := []protocol.Xattr{{Name: "user.test-link", Value: []byte("value")}}
+	filter := testXattrFilter{}
+	if err := fs.SetXattr("target", attrs, filter); errors.Is(err, ErrXattrsNotSupported) || errors.Is(err, syscall.EOPNOTSUPP) {
+		t.Skip(err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := fs.GetXattr("link", filter); err != nil || len(got) != 0 {
+		t.Fatalf("expected no link attributes, got %v, %v", got, err)
+	}
+	if err := fs.SetXattr("link", nil, filter); !errors.Is(err, ErrXattrsNotSupported) {
+		t.Fatalf("expected unsupported symlink xattrs, got %v", err)
+	}
+	if got, err := fs.GetXattr("target", filter); err != nil || len(got) != 1 {
+		t.Fatalf("target attributes changed: %v, %v", got, err)
+	}
+}
+
 func TestXattr(t *testing.T) {
 	tfs, _ := setup(t)
-	if err := tfs.Mkdir("/test", 0o755); err != nil {
+	if err := tfs.Mkdir("test", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -591,12 +662,12 @@ func TestXattr(t *testing.T) {
 	}
 
 	// Set the xattrs, read them back and compare
-	if err := tfs.SetXattr("/test", attrs, testXattrFilter{}); errors.Is(err, ErrXattrsNotSupported) || errors.Is(err, syscall.EOPNOTSUPP) {
+	if err := tfs.SetXattr("test", attrs, testXattrFilter{}); errors.Is(err, ErrXattrsNotSupported) || errors.Is(err, syscall.EOPNOTSUPP) {
 		t.Skip("xattrs not supported")
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	res, err := tfs.GetXattr("/test", testXattrFilter{})
+	res, err := tfs.GetXattr("test", testXattrFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,10 +701,10 @@ func TestXattr(t *testing.T) {
 	}
 	slices.SortFunc(attrs, func(a, b protocol.Xattr) int { return strings.Compare(a.Name, b.Name) })
 	// Set the xattrs, read them back and compare
-	if err := tfs.SetXattr("/test", attrs, testXattrFilter{}); err != nil {
+	if err := tfs.SetXattr("test", attrs, testXattrFilter{}); err != nil {
 		t.Fatal(err)
 	}
-	res, err = tfs.GetXattr("/test", testXattrFilter{})
+	res, err = tfs.GetXattr("test", testXattrFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

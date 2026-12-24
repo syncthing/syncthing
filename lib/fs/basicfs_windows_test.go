@@ -38,8 +38,8 @@ func TestWindowsPaths(t *testing.T) {
 
 	for i, testCase := range testCases {
 		fs := newBasicFilesystem(testCase.input)
-		if fs.root != testCase.expectedRoot {
-			t.Errorf("test %d: root: expected `%s`, got `%s`", i, testCase.expectedRoot, fs.root)
+		if fs.rootPath != testCase.expectedRoot {
+			t.Errorf("test %d: root: expected `%s`, got `%s`", i, testCase.expectedRoot, fs.rootPath)
 		}
 		if fs.URI() != testCase.expectedURI {
 			t.Errorf("test %d: uri: expected `%s`, got `%s`", i, testCase.expectedURI, fs.URI())
@@ -47,8 +47,8 @@ func TestWindowsPaths(t *testing.T) {
 	}
 
 	fs := newBasicFilesystem(`relative\path`)
-	if fs.root == `relative\path` || !strings.HasPrefix(fs.root, "\\\\?\\") {
-		t.Errorf("%q == %q, expected absolutification", fs.root, `relative\path`)
+	if fs.rootPath == `relative\path` || !strings.HasPrefix(fs.rootPath, "\\\\?\\") {
+		t.Errorf("%q == %q, expected absolutification", fs.rootPath, `relative\path`)
 	}
 }
 
@@ -143,19 +143,19 @@ func TestRelUnrootedCheckedWindows(t *testing.T) {
 		// the actual root of that filesystem, but should not return an error
 		// on these test cases.
 		for _, root := range []string{tc.root, strings.ToLower(tc.root), strings.ToUpper(tc.root)} {
-			fs := BasicFilesystem{root: root}
+			fs := BasicFilesystem{rootPath: root}
 			if res, err := fs.unrootedChecked(tc.abs, []string{tc.root}); err != nil {
-				t.Errorf(`Unexpected error from unrootedChecked("%v", "%v"): %v (fs.root: %v)`, tc.abs, tc.root, err, root)
+				t.Errorf(`Unexpected error from unrootedChecked("%v", "%v"): %v (fs.rootPath: %v)`, tc.abs, tc.root, err, root)
 			} else if res != tc.expectedRel {
-				t.Errorf(`unrootedChecked("%v", "%v") == "%v", expected "%v" (fs.root: %v)`, tc.abs, tc.root, res, tc.expectedRel, root)
+				t.Errorf(`unrootedChecked("%v", "%v") == "%v", expected "%v" (fs.rootPath: %v)`, tc.abs, tc.root, res, tc.expectedRel, root)
 			}
 		}
 	}
 }
 
 func TestUnrootedCheckedSibling(t *testing.T) {
-	f := BasicFilesystem{root: `C:\sync`}
-	if rel, err := f.unrootedChecked(`C:\SyncOther\file`, []string{f.root}); err == nil {
+	f := BasicFilesystem{rootPath: `C:\sync`}
+	if rel, err := f.unrootedChecked(`C:\SyncOther\file`, []string{f.rootPath}); err == nil {
 		t.Errorf("accepted sibling as relative path %q", rel)
 	}
 }
@@ -167,11 +167,11 @@ func TestMultipleRoot(t *testing.T) {
 	roots := []string{root, `d:\`}
 	rel := `bar`
 	path := filepath.Join(root, rel)
-	fs := BasicFilesystem{root: root}
+	fs := BasicFilesystem{rootPath: root}
 	if res, err := fs.unrootedChecked(path, roots); err != nil {
-		t.Errorf(`Unexpected error from unrootedChecked("%v", "%v"): %v (fs.root: %v)`, path, roots, err, root)
+		t.Errorf(`Unexpected error from unrootedChecked("%v", "%v"): %v (fs.rootPath: %v)`, path, roots, err, root)
 	} else if res != rel {
-		t.Errorf(`unrootedChecked("%v", "%v") == "%v", expected "%v" (fs.root: %v)`, path, roots, res, rel, root)
+		t.Errorf(`unrootedChecked("%v", "%v") == "%v", expected "%v" (fs.rootPath: %v)`, path, roots, res, rel, root)
 	}
 }
 
@@ -279,4 +279,41 @@ func TestLchown(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestRootedWindowsAttributes(t *testing.T) {
+	fs, dir := setup(t)
+	name := filepath.Join("sub", "file")
+	if err := fs.Mkdir("sub", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"sub", name} {
+		p, err := windows.UTF16PtrFromString(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hidden := range []bool{true, false} {
+			if hidden {
+				err = fs.Hide(path)
+			} else {
+				err = fs.Unhide(path)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			attrs, err := windows.GetFileAttributes(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (attrs&windows.FILE_ATTRIBUTE_HIDDEN != 0) != hidden {
+				t.Errorf("%s: expected hidden=%v", path, hidden)
+			}
+		}
+		if _, err := fs.PlatformData(path, true, false, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

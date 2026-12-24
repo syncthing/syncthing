@@ -22,14 +22,14 @@ var (
 	namespacePrefixes = [...]string{unix.EXTATTR_NAMESPACE_USER: "user.", unix.EXTATTR_NAMESPACE_SYSTEM: "system."}
 )
 
-func listXattr(path string) ([]string, error) {
+func (file *xattrFile) listXattr(path string) ([]string, error) {
 	var attrs []string
 
 	// List the two namespaces explicitly and prefix any results with the
 	// namespace name.
 	for _, nsid := range namespaces {
 		buf := make([]byte, 1024)
-		size, err := unixLlistxattr(path, buf, nsid)
+		size, err := unixFlistxattr(int(file.Fd()), buf, nsid)
 		if errors.Is(err, unix.ERANGE) || size == len(buf) {
 			// Buffer is too small. Try again with a zero sized buffer to
 			// get the size, then allocate a buffer of the correct size. We
@@ -37,12 +37,12 @@ func listXattr(path string) ([]string, error) {
 			// return ERANGE as it should -- no harm done, just an extra
 			// read if we happened to need precisely 1024 bytes on the first
 			// pass.
-			size, err = unixLlistxattr(path, nil, nsid)
+			size, err = unixFlistxattr(int(file.Fd()), nil, nsid)
 			if err != nil {
 				return nil, fmt.Errorf("Listxattr %s: %w", path, err)
 			}
 			buf = make([]byte, size)
-			size, err = unixLlistxattr(path, buf, nsid)
+			size, err = unixFlistxattr(int(file.Fd()), buf, nsid)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("Listxattr %s: %w", path, err)
@@ -72,14 +72,14 @@ func listXattr(path string) ([]string, error) {
 	return attrs, nil
 }
 
-// This is unix.Llistxattr except taking a namespace parameter to dodge
+// This is unix.Flistxattr except taking a namespace parameter to dodge
 // https://github.com/golang/go/issues/54357 ("Listxattr on FreeBSD loses
 // namespace info")
-func unixLlistxattr(link string, dest []byte, nsid int) (sz int, err error) {
+func unixFlistxattr(fd int, dest []byte, nsid int) (sz int, err error) {
 	d := initxattrdest(dest, 0)
 	destsiz := len(dest)
 
-	s, e := unix.ExtattrListLink(link, nsid, uintptr(d), destsiz)
+	s, e := unix.ExtattrListFd(fd, nsid, uintptr(d), destsiz)
 	if e != nil && e == unix.EPERM && nsid != unix.EXTATTR_NAMESPACE_USER {
 		return 0, nil
 	} else if e != nil {

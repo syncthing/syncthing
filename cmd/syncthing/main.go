@@ -42,6 +42,7 @@ import (
 	"github.com/syncthing/syncthing/cmd/syncthing/generate"
 	"github.com/syncthing/syncthing/internal/db"
 	"github.com/syncthing/syncthing/internal/db/sqlite"
+	"github.com/syncthing/syncthing/internal/fsutil"
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/build"
 	"github.com/syncthing/syncthing/lib/config"
@@ -813,7 +814,7 @@ func cleanConfigDirectory() {
 	for _, loc := range locations {
 		fs := fs.NewFilesystem(fs.FilesystemTypeBasic, loc)
 		for pat, dur := range patterns {
-			entries, err := fs.Glob(pat)
+			entries, err := fsutil.Glob(fs, pat)
 			if err != nil {
 				slog.Warn("Failed to clean config directory", slogutil.Error(err))
 				continue

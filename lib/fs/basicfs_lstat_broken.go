@@ -16,8 +16,12 @@ import (
 
 // Lstat is like os.Lstat, except lobotomized for Android. See
 // https://forum.syncthing.net/t/2395
-func (*BasicFilesystem) underlyingLstat(name string) (fi os.FileInfo, err error) {
-	for i := 0; i < 10; i++ { // We have to draw the line somewhere
+func (f *BasicFilesystem) underlyingLstat(name string) (fi os.FileInfo, err error) {
+	name, err = f.rooted(name)
+	if err != nil {
+		return nil, err
+	}
+	for i := range 10 { // We have to draw the line somewhere
 		fi, err = os.Lstat(name)
 		if err, ok := err.(*os.PathError); ok && err.Err == syscall.EINTR {
 			time.Sleep(time.Duration(i+1) * time.Millisecond)

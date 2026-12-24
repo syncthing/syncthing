@@ -50,7 +50,7 @@ func (fs *errorFilesystem) Hide(_ string) error                          { retur
 func (fs *errorFilesystem) Glob(_ string) ([]string, error)              { return nil, fs.err }
 func (fs *errorFilesystem) SyncDir(_ string) error                       { return fs.err }
 func (fs *errorFilesystem) Roots() ([]string, error)                     { return nil, fs.err }
-func (fs *errorFilesystem) Usage(_ string) (Usage, error)                { return Usage{}, fs.err }
+func (fs *errorFilesystem) Usage() (Usage, error)                        { return Usage{}, fs.err }
 func (fs *errorFilesystem) Type() FilesystemType                         { return fs.fsType }
 func (fs *errorFilesystem) URI() string                                  { return fs.uri }
 func (*errorFilesystem) Options() []Option {

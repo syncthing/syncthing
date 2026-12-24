@@ -22,6 +22,10 @@ import (
 
 const optNoFollow = 0 // not defined for Windows
 
+func openFile(root *os.Root, name string, flags int, mode os.FileMode) (*os.File, error) {
+	return root.OpenFile(name, flags&^OptFollow, mode)
+}
+
 var errNotSupported = errors.New("symlinks not supported")
 
 func (BasicFilesystem) ReadSymlink(path string) (string, error) {
@@ -131,15 +135,15 @@ func (f *BasicFilesystem) Lchown(name, uid, gid string) error {
 }
 
 func (f *BasicFilesystem) Remove(name string) error {
-	name, err := f.rooted(name)
+	root, err := f.getRoot()
 	if err != nil {
 		return err
 	}
-	err = os.Remove(name)
+	err = root.Remove(name)
 	if os.IsPermission(err) {
 		// Try to remove the read-only attribute and try again
-		if os.Chmod(name, 0o600) == nil {
-			err = os.Remove(name)
+		if root.Chmod(name, 0o600) == nil {
+			err = root.Remove(name)
 		}
 	}
 	return err
@@ -192,13 +196,13 @@ func (f *BasicFilesystem) resolveWin83(absPath string) string {
 	}
 	// Failed getting the long path. Return the part of the path which is
 	// already a long path.
-	lowerRoot := UnicodeLowercaseNormalized(f.root)
+	lowerRoot := UnicodeLowercaseNormalized(f.rootPath)
 	for absPath = filepath.Dir(absPath); strings.HasPrefix(UnicodeLowercaseNormalized(absPath), lowerRoot); absPath = filepath.Dir(absPath) {
 		if !isMaybeWin83(absPath) {
 			return absPath
 		}
 	}
-	return f.root
+	return f.rootPath
 }
 
 func isMaybeWin83(absPath string) bool {
@@ -282,7 +286,7 @@ func evalSymlinks(in string) (string, error) {
 // watchPaths adjust the folder root for use with the notify backend and the
 // corresponding absolute path to be passed to notify to watch name.
 func (f *BasicFilesystem) watchPaths(name string) (string, []string, error) {
-	root, err := evalSymlinks(f.root)
+	root, err := evalSymlinks(f.rootPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -303,8 +307,8 @@ func (f *BasicFilesystem) watchPaths(name string) (string, []string, error) {
 
 	// Events returned from fs watching are all over the place, so allow
 	// both the user's input and the result of "canonicalizing" the path.
-	if roots[0] != f.root {
-		roots = append(roots, f.root)
+	if roots[0] != f.rootPath {
+		roots = append(roots, f.rootPath)
 	}
 
 	return filepath.Join(absName, "..."), roots, nil

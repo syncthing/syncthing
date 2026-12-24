@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/syncthing/syncthing/internal/fsutil"
 	"github.com/syncthing/syncthing/lib/build"
 	"github.com/syncthing/syncthing/lib/config"
 	"github.com/syncthing/syncthing/lib/events"
@@ -894,7 +895,7 @@ func TestRequestDeleteChanged(t *testing.T) {
 
 	// Check outcome. The file may have been moved to a conflict copy.
 	remains := false
-	files, err := tfs.Glob("a*")
+	files, err := fsutil.Glob(tfs, "a*")
 	if err != nil {
 		t.Fatal(err)
 	}
