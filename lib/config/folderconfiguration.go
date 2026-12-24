@@ -368,7 +368,7 @@ func (f *FolderConfiguration) CheckAvailableSpace(req uint64) error {
 		return nil
 	}
 	fs := f.Filesystem()
-	usage, err := fs.Usage(".")
+	usage, err := fs.Usage()
 	if err != nil {
 		return nil //nolint: nilerr
 	}

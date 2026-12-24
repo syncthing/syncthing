@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/syncthing/syncthing/internal/fsutil"
 	"github.com/syncthing/syncthing/internal/itererr"
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/build"
@@ -2297,7 +2298,7 @@ func isConflict(name string) bool {
 
 func existingConflicts(name string, fs fs.Filesystem) []string {
 	ext := filepath.Ext(name)
-	matches, err := fs.Glob(name[:len(name)-len(ext)] + ".sync-conflict-????????-??????*" + ext)
+	matches, err := fsutil.Glob(fs, name[:len(name)-len(ext)]+".sync-conflict-????????-??????*"+ext)
 	if err != nil {
 		slog.Debug("Globbing for conflicts failed", slogutil.Error(err))
 	}

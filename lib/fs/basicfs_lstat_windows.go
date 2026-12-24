@@ -88,7 +88,12 @@ func init() {
 }
 
 func (f *BasicFilesystem) underlyingLstat(name string) (os.FileInfo, error) {
-	fi, err := os.Lstat(name)
+	var fi os.FileInfo
+	err := f.withRoot(func(root filesystemRoot) error {
+		var err error
+		fi, err = root.Lstat(name)
+		return err
+	})
 
 	// There are cases where files are tagged as symlink, but they end up being
 	// something else. Make sure we properly handle those types.
@@ -96,7 +101,11 @@ func (f *BasicFilesystem) underlyingLstat(name string) (os.FileInfo, error) {
 		// NTFS directory junctions can be treated as ordinary directories,
 		// see https://forum.syncthing.net/t/option-to-follow-directory-junctions-symbolic-links/14750
 		if fi.Mode()&junctionPointModeMask != 0 && f.junctionsAsDirs {
-			if reparseTag, reparseErr := readReparseTag(name); reparseErr == nil && isDirectoryJunction(reparseTag) {
+			path, err := f.rooted(name)
+			if err != nil {
+				return nil, err
+			}
+			if reparseTag, reparseErr := readReparseTag(path); reparseErr == nil && isDirectoryJunction(reparseTag) {
 				return &dirJunctFileInfo{fi}, nil
 			}
 		}
