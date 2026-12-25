@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,9 @@ func (f *BasicFilesystem) getRoot() (*os.Root, error) {
 		return nil, err
 	}
 	f.osRoot = root
+	runtime.AddCleanup(f, func(r *os.Root) {
+		r.Close()
+	}, root)
 	return root, nil
 }
 
