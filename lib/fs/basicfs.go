@@ -138,6 +138,15 @@ func (f *BasicFilesystem) getRoot() (*os.Root, error) {
 	return root, nil
 }
 
+func (f *BasicFilesystem) Close() {
+	f.osRootMut.Lock()
+	defer f.osRootMut.Unlock()
+	if f.osRoot != nil {
+		f.osRoot.Close()
+		f.osRoot = nil
+	}
+}
+
 func (f *BasicFilesystem) rooted(name string) (string, error) {
 	return rooted(name, f.rootPath)
 }

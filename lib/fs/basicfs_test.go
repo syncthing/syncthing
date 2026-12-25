@@ -27,7 +27,9 @@ import (
 func setup(t *testing.T) (*BasicFilesystem, string) {
 	t.Helper()
 	dir := t.TempDir()
-	return newBasicFilesystem(dir), dir
+	fs := newBasicFilesystem(dir)
+	t.Cleanup(fs.Close)
+	return fs, dir
 }
 
 func TestMkdirAllMissingRootTraversal(t *testing.T) {
