@@ -20,6 +20,10 @@ import (
 
 const optNoFollow = syscall.O_NOFOLLOW
 
+func (f *BasicFilesystem) getRoot() (*os.Root, error) {
+	return f.getOSRoot()
+}
+
 func openFile(root *os.Root, name string, flags int, mode os.FileMode) (*os.File, error) {
 	if flags&OptFollow != 0 {
 		return root.OpenFile(name, flags&^OptFollow, mode)

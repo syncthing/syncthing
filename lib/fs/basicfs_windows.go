@@ -22,17 +22,17 @@ import (
 
 const optNoFollow = 0 // not defined for Windows
 
-func openFile(root *os.Root, name string, flags int, mode os.FileMode) (*os.File, error) {
+func openFile(root filesystemRoot, name string, flags int, mode os.FileMode) (*os.File, error) {
 	return root.OpenFile(name, flags&^OptFollow, mode)
 }
 
 var errNotSupported = errors.New("symlinks not supported")
 
-func (BasicFilesystem) ReadSymlink(path string) (string, error) {
+func (*BasicFilesystem) ReadSymlink(path string) (string, error) {
 	return "", errNotSupported
 }
 
-func (BasicFilesystem) CreateSymlink(target, name string) error {
+func (*BasicFilesystem) CreateSymlink(target, name string) error {
 	return errNotSupported
 }
 

@@ -47,7 +47,8 @@ func (*OptionJunctionsAsDirs) String() string {
 }
 
 // The BasicFilesystem implements all aspects by delegating to package os.
-// All paths are relative to the root and cannot (should not) escape the root directory.
+// Paths are relative to the root. On Windows, JunctionsAsDirs allows
+// following junctions to targets outside the root.
 type BasicFilesystem struct {
 	rootPath        string
 	junctionsAsDirs bool
@@ -117,7 +118,7 @@ func newBasicFilesystem(root string, opts ...Option) *BasicFilesystem {
 	return fs
 }
 
-func (f *BasicFilesystem) getRoot() (*os.Root, error) {
+func (f *BasicFilesystem) getOSRoot() (*os.Root, error) {
 	// It's valid to create a Filesystem that points to a directory that
 	// does not exist, and it should not automatically create the directory
 	// either, so we need to delay the creation of the *os.Root.
@@ -136,15 +137,6 @@ func (f *BasicFilesystem) getRoot() (*os.Root, error) {
 		r.Close()
 	}, root)
 	return root, nil
-}
-
-func (f *BasicFilesystem) Close() {
-	f.osRootMut.Lock()
-	defer f.osRootMut.Unlock()
-	if f.osRoot != nil {
-		f.osRoot.Close()
-		f.osRoot = nil
-	}
 }
 
 func (f *BasicFilesystem) rooted(name string) (string, error) {

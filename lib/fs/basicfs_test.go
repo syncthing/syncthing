@@ -28,7 +28,6 @@ func setup(t *testing.T) (*BasicFilesystem, string) {
 	t.Helper()
 	dir := t.TempDir()
 	fs := newBasicFilesystem(dir)
-	t.Cleanup(fs.Close)
 	return fs, dir
 }
 

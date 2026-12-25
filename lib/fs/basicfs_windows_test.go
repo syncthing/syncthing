@@ -9,12 +9,13 @@
 package fs
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestWindowsPaths(t *testing.T) {
