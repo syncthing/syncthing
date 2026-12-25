@@ -26,6 +26,7 @@ func Glob(fs fs.Filesystem, pattern string) (matches []string, err error) {
 	return globWithLimit(fs, pattern, 0)
 }
 
+//nolint:nakedret
 func globWithLimit(fs fs.Filesystem, pattern string, depth int) (matches []string, err error) {
 	// This limit is used prevent stack exhaustion issues. See CVE-2022-30632.
 	const pathSeparatorsLimit = 10000
@@ -39,7 +40,7 @@ func globWithLimit(fs fs.Filesystem, pattern string, depth int) (matches []strin
 	}
 	if !hasMeta(pattern) {
 		if _, err = fs.Lstat(pattern); err != nil {
-			return nil, nil
+			return nil, nil //nolint:nilerr
 		}
 		return []string{pattern}, nil
 	}
