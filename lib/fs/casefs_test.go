@@ -110,6 +110,69 @@ func testRealCaseSensitive(t *testing.T, fsys Filesystem) {
 	}
 }
 
+func TestRealCaseUnicode(t *testing.T) {
+	for _, tc := range caseCases {
+		name, alias := tc[0], tc[1]
+		if name == "" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			fsys, stored := createCasefoldFile(t, t.TempDir(), name)
+			if got, err := fsys.realCase(alias); err != nil || got != stored {
+				t.Errorf("realCase(%+q) = %+q, %v, want %+q", alias, got, err, stored)
+			}
+		})
+	}
+}
+
+func TestCaseFoldCache(t *testing.T) {
+	fsys := newCaseFilesystem(newFakeFilesystem(t.TempDir()))
+	check := func(name, want string) {
+		t.Helper()
+		got, err := fsys.realCase(name)
+		if want == "" {
+			if !IsNotExist(err) {
+				t.Fatalf("realCase(%q) = %q, %v, expected file not found", name, got, err)
+			}
+			return
+		}
+		if err != nil || got != want {
+			t.Fatalf("realCase(%q) = %q, %v, want %q", name, got, err, want)
+		}
+	}
+	add := func(name string) {
+		t.Helper()
+		if err := fsys.Mkdir(name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	add("TEST-İ.txt")
+	check("test-i\u0307.txt", "TEST-İ.txt")
+	check("test-i.txt", "")
+	add("TEST-i.txt")
+	check("test-i.txt", "TEST-i.txt")
+	check("test-i\u0307.txt", "TEST-İ.txt")
+	if err := fsys.Remove("TEST-İ.txt"); err != nil {
+		t.Fatal(err)
+	}
+	check("test-i\u0307.txt", "")
+	check("test-i.txt", "TEST-i.txt")
+
+	// Even when the keys collide, exact names should always win.
+	add("Straße")
+	add("STRASSE")
+	for range 2 {
+		check("Straße", "Straße")
+		check("STRASSE", "STRASSE")
+		fsys.dropCache()
+	}
+	if err := fsys.Remove("STRASSE"); err != nil {
+		t.Fatal(err)
+	}
+	check("strasse", "Straße")
+}
+
 func TestCaseFSStat(t *testing.T) {
 	// Verify that a Stat() lookup behaves in a case sensitive manner
 	// regardless of the underlying fs.
