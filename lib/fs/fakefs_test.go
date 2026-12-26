@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -53,7 +52,7 @@ func TestFakeFS(t *testing.T) {
 	}
 
 	// Create
-	fd, err := fs.Create("/dira/dirb/test")
+	fd, err := fs.Create("dira/dirb/test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +292,7 @@ func runTests(t *testing.T, tests []test, filesystems []testFS) {
 func testFakeFSCaseInsensitive(t *testing.T, fs Filesystem) {
 	bs1 := []byte("test")
 
-	err := fs.Mkdir("/fUbar", 0o755)
+	err := fs.Mkdir("fUbar", 0o755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,12 +332,12 @@ func testFakeFSCaseInsensitive(t *testing.T, fs Filesystem) {
 }
 
 func testFakeFSCaseInsensitiveMkdirAll(t *testing.T, fs Filesystem) {
-	err := fs.MkdirAll("/fOO/Bar/bAz", 0o755)
+	err := fs.MkdirAll("fOO/Bar/bAz", 0o755)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	fd, err := fs.OpenFile("/foo/BaR/BaZ/tESt", os.O_CREATE, 0o644)
+	fd, err := fs.OpenFile("foo/BaR/BaZ/tESt", os.O_CREATE, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +346,7 @@ func testFakeFSCaseInsensitiveMkdirAll(t *testing.T, fs Filesystem) {
 		t.Fatal(err)
 	}
 
-	if err = fs.Rename("/FOO/BAR/baz/tesT", "/foo/baR/BAZ/Qux"); err != nil {
+	if err = fs.Rename("FOO/BAR/baz/tesT", "foo/baR/BAZ/Qux"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -355,14 +354,14 @@ func testFakeFSCaseInsensitiveMkdirAll(t *testing.T, fs Filesystem) {
 func testDirNames(t *testing.T, fs Filesystem) {
 	filenames := []string{"fOO", "Bar", "baz"}
 	for _, filename := range filenames {
-		if fd, err := fs.Create("/" + filename); err != nil {
+		if fd, err := fs.Create(filename); err != nil {
 			t.Errorf("Could not create %s: %s", filename, err)
 		} else {
 			fd.Close()
 		}
 	}
 
-	assertDir(t, fs, "/", filenames)
+	assertDir(t, fs, ".", filenames)
 }
 
 func assertDir(t *testing.T, fs Filesystem, directory string, filenames []string) {
@@ -372,7 +371,7 @@ func assertDir(t *testing.T, fs Filesystem, directory string, filenames []string
 		t.Fatal(err)
 	}
 
-	if path.Clean(directory) == "/" {
+	if directory == "." {
 		filenames = append(filenames, ".stfolder")
 	}
 	slices.Sort(filenames)
@@ -432,7 +431,7 @@ func testFakeFSStatInsens(t *testing.T, fs Filesystem) {
 		t.Errorf("want aAa, got %s", info2.Name())
 	}
 
-	assertDir(t, fs, "/", []string{"aAa"})
+	assertDir(t, fs, ".", []string{"aAa"})
 }
 
 func testFakeFSFileName(t *testing.T, fs Filesystem) {
@@ -492,25 +491,25 @@ func testFakeFSFileNameInsens(t *testing.T, fs Filesystem) {
 }
 
 func testFakeFSRename(t *testing.T, fs Filesystem) {
-	if err := fs.MkdirAll("/foo/bar/baz", 0o755); err != nil {
+	if err := fs.MkdirAll("foo/bar/baz", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	fd, err := fs.Create("/foo/bar/baz/qux")
+	fd, err := fs.Create("foo/bar/baz/qux")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fd.Close()
 
-	if err := fs.Rename("/foo/bar/baz/qux", "/foo/notthere/qux"); err == nil {
+	if err := fs.Rename("foo/bar/baz/qux", "foo/notthere/qux"); err == nil {
 		t.Errorf("rename to non-existent dir gave no error")
 	}
 
-	if err := fs.MkdirAll("/baz/bar/foo", 0o755); err != nil {
+	if err := fs.MkdirAll("baz/bar/foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := fs.Rename("/foo/bar/baz/qux", "/baz/bar/foo/qux"); err != nil {
+	if err := fs.Rename("foo/bar/baz/qux", "baz/bar/foo/qux"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -518,41 +517,41 @@ func testFakeFSRename(t *testing.T, fs Filesystem) {
 		dir   string
 		files []string
 	}{
-		{dir: "/", files: []string{"foo", "baz"}},
-		{dir: "/foo", files: []string{"bar"}},
-		{dir: "/foo/bar/baz", files: []string{}},
-		{dir: "/baz/bar/foo", files: []string{"qux"}},
+		{dir: ".", files: []string{"foo", "baz"}},
+		{dir: "foo", files: []string{"bar"}},
+		{dir: "foo/bar/baz", files: []string{}},
+		{dir: "baz/bar/foo", files: []string{"qux"}},
 	}
 
 	for _, dir := range dirs {
 		assertDir(t, fs, dir.dir, dir.files)
 	}
 
-	if err := fs.Rename("/baz/bar/foo", "/baz/bar/FOO"); err != nil {
+	if err := fs.Rename("baz/bar/foo", "baz/bar/FOO"); err != nil {
 		t.Fatal(err)
 	}
 
-	assertDir(t, fs, "/baz/bar", []string{"FOO"})
-	assertDir(t, fs, "/baz/bar/FOO", []string{"qux"})
+	assertDir(t, fs, "baz/bar", []string{"FOO"})
+	assertDir(t, fs, "baz/bar/FOO", []string{"qux"})
 }
 
 func testFakeFSRenameInsensitive(t *testing.T, fs Filesystem) {
-	if err := fs.MkdirAll("/baz/bar/foo", 0o755); err != nil {
+	if err := fs.MkdirAll("baz/bar/foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := fs.MkdirAll("/foO/baR/baZ", 0o755); err != nil {
+	if err := fs.MkdirAll("foO/baR/baZ", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	fd, err := fs.Create("/BAZ/BAR/FOO/QUX")
+	fd, err := fs.Create("BAZ/BAR/FOO/QUX")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	fd.Close()
 
-	if err := fs.Rename("/Baz/bAr/foO/QuX", "/Foo/Bar/Baz/qUUx"); err != nil {
+	if err := fs.Rename("Baz/bAr/foO/QuX", "Foo/Bar/Baz/qUUx"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -560,10 +559,10 @@ func testFakeFSRenameInsensitive(t *testing.T, fs Filesystem) {
 		dir   string
 		files []string
 	}{
-		{dir: "/", files: []string{"foO", "baz"}},
-		{dir: "/foo", files: []string{"baR"}},
-		{dir: "/foo/bar/baz", files: []string{"qUUx"}},
-		{dir: "/baz/bar/foo", files: []string{}},
+		{dir: ".", files: []string{"foO", "baz"}},
+		{dir: "foo", files: []string{"baR"}},
+		{dir: "foo/bar/baz", files: []string{"qUUx"}},
+		{dir: "baz/bar/foo", files: []string{}},
 	}
 
 	for _, dir := range dirs {
@@ -572,45 +571,45 @@ func testFakeFSRenameInsensitive(t *testing.T, fs Filesystem) {
 
 	// not checking on darwin due to https://github.com/golang/go/issues/35222
 	if !build.IsDarwin {
-		if err := fs.Rename("/foo/bar/BAZ", "/FOO/BAR/bAz"); err != nil {
+		if err := fs.Rename("foo/bar/BAZ", "FOO/BAR/bAz"); err != nil {
 			t.Errorf("Could not perform in-place case-only directory rename: %s", err)
 		}
 
-		assertDir(t, fs, "/foo/bar", []string{"bAz"})
-		assertDir(t, fs, "/fOO/bAr/baz", []string{"qUUx"})
+		assertDir(t, fs, "foo/bar", []string{"bAz"})
+		assertDir(t, fs, "fOO/bAr/baz", []string{"qUUx"})
 	}
 
 	if err := fs.Rename("foo/bar/baz/quux", "foo/bar/BaZ/Quux"); err != nil {
 		t.Errorf("File rename failed: %s", err)
 	}
 
-	assertDir(t, fs, "/FOO/BAR/BAZ", []string{"Quux"})
+	assertDir(t, fs, "FOO/BAR/BAZ", []string{"Quux"})
 }
 
 func testFakeFSMkdir(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/foo", 0o755); err != nil {
+	if err := fs.Mkdir("foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := fs.Stat("/foo"); err != nil {
+	if _, err := fs.Stat("foo"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := fs.Mkdir("/foo", 0o755); err == nil {
+	if err := fs.Mkdir("foo", 0o755); err == nil {
 		t.Errorf("got no error while creating existing directory")
 	}
 }
 
 func testFakeFSMkdirInsens(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/foo", 0o755); err != nil {
+	if err := fs.Mkdir("foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := fs.Stat("/Foo"); err != nil {
+	if _, err := fs.Stat("Foo"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := fs.Mkdir("/FOO", 0o755); err == nil {
+	if err := fs.Mkdir("FOO", 0o755); err == nil {
 		t.Errorf("got no error while creating existing directory")
 	}
 }
@@ -680,13 +679,13 @@ func testFakeFSOpenFileInsens(t *testing.T, fs Filesystem) {
 }
 
 func testFakeFSRemoveAll(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/foo", 0o755); err != nil {
+	if err := fs.Mkdir("foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	filenames := []string{"bar", "baz", "qux"}
 	for _, filename := range filenames {
-		fd, err := fs.Create("/foo/" + filename)
+		fd, err := fs.Create("foo/" + filename)
 		if err != nil {
 			t.Fatalf("Could not create %s: %s", filename, err)
 		} else {
@@ -694,101 +693,101 @@ func testFakeFSRemoveAll(t *testing.T, fs Filesystem) {
 		}
 	}
 
-	if err := fs.RemoveAll("/foo"); err != nil {
+	if err := fs.RemoveAll("foo"); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := fs.Stat("/foo"); err == nil {
+	if _, err := fs.Stat("foo"); err == nil {
 		t.Errorf("this should be an error, as file doesn not exist anymore")
 	}
 
-	if err := fs.RemoveAll("/foo/bar"); err != nil {
+	if err := fs.RemoveAll("foo/bar"); err != nil {
 		t.Errorf("real systems don't return error here")
 	}
 }
 
 func testFakeFSRemoveAllInsens(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/Foo", 0o755); err != nil {
+	if err := fs.Mkdir("Foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	filenames := []string{"bar", "baz", "qux"}
 	for _, filename := range filenames {
-		fd, err := fs.Create("/FOO/" + filename)
+		fd, err := fs.Create("FOO/" + filename)
 		if err != nil {
 			t.Fatalf("Could not create %s: %s", filename, err)
 		}
 		fd.Close()
 	}
 
-	if err := fs.RemoveAll("/fOo"); err != nil {
+	if err := fs.RemoveAll("fOo"); err != nil {
 		t.Errorf("Could not remove dir: %s", err)
 	}
 
-	if _, err := fs.Stat("/foo"); err == nil {
+	if _, err := fs.Stat("foo"); err == nil {
 		t.Errorf("this should be an error, as file doesn not exist anymore")
 	}
 
-	if err := fs.RemoveAll("/foO/bAr"); err != nil {
+	if err := fs.RemoveAll("foO/bAr"); err != nil {
 		t.Errorf("real systems don't return error here")
 	}
 }
 
 func testFakeFSRemove(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/Foo", 0o755); err != nil {
+	if err := fs.Mkdir("Foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	fd, err := fs.Create("/Foo/Bar")
+	fd, err := fs.Create("Foo/Bar")
 	if err != nil {
 		t.Fatal(err)
 	} else {
 		fd.Close()
 	}
 
-	if err := fs.Remove("/Foo"); err == nil {
+	if err := fs.Remove("Foo"); err == nil {
 		t.Errorf("not empty, should give error")
 	}
 
-	if err := fs.Remove("/Foo/Bar"); err != nil {
+	if err := fs.Remove("Foo/Bar"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := fs.Remove("/Foo"); err != nil {
+	if err := fs.Remove("Foo"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func testFakeFSRemoveInsens(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/Foo", 0o755); err != nil {
+	if err := fs.Mkdir("Foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	fd, err := fs.Create("/Foo/Bar")
+	fd, err := fs.Create("Foo/Bar")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fd.Close()
 
-	if err := fs.Remove("/FOO"); err == nil {
+	if err := fs.Remove("FOO"); err == nil {
 		t.Errorf("not empty, should give error")
 	}
 
-	if err := fs.Remove("/Foo/BaR"); err != nil {
+	if err := fs.Remove("Foo/BaR"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := fs.Remove("/FoO"); err != nil {
+	if err := fs.Remove("FoO"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func testFakeFSSameFile(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/Foo", 0o755); err != nil {
+	if err := fs.Mkdir("Foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	filenames := []string{"Bar", "Baz", "/Foo/Bar"}
+	filenames := []string{"Bar", "Baz", "Foo/Bar"}
 	for _, filename := range filenames {
 		if fd, err := fs.Create(filename); err != nil {
 			t.Fatalf("Could not create %s: %s", filename, err)
@@ -806,7 +805,7 @@ func testFakeFSSameFile(t *testing.T, fs Filesystem) {
 		want bool
 	}{
 		{"Bar", "Baz", false},
-		{"Bar", "/Foo/Bar", false},
+		{"Bar", "Foo/Bar", false},
 		{"Bar", "Bar", true},
 	}
 
@@ -816,7 +815,7 @@ func testFakeFSSameFile(t *testing.T, fs Filesystem) {
 }
 
 func testFakeFSSameFileInsens(t *testing.T, fs Filesystem) {
-	if err := fs.Mkdir("/Foo", 0o755); err != nil {
+	if err := fs.Mkdir("Foo", 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -887,7 +886,7 @@ func testFakeFSCreateInsens(t *testing.T, fs Filesystem) {
 
 	// one would expect DirNames to show the last wrapperType, but in fact it shows
 	// the original one
-	assertDir(t, fs, "/", []string{"FOO"})
+	assertDir(t, fs, ".", []string{"FOO"})
 }
 
 func TestReadWriteContent(t *testing.T) {
@@ -920,7 +919,7 @@ func TestReadWriteContent(t *testing.T) {
 }
 
 func cleanup(fs Filesystem) error {
-	filenames, _ := fs.DirNames("/")
+	filenames, _ := fs.DirNames(".")
 	for _, filename := range filenames {
 		if filename != ".stfolder" {
 			if err := fs.RemoveAll(filename); err != nil {
@@ -934,20 +933,17 @@ func cleanup(fs Filesystem) error {
 
 func TestFakeFSRemoveAllRoot(t *testing.T) {
 	fs := newFakeFilesystem("/removeallroot")
-	for _, root := range []string{".",
-		"/"} {
-		if err := fs.MkdirAll("dira/dirb/dirc", 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := fs.RemoveAll(root); err != nil {
-			t.Fatal(err)
-		}
-		names, err := fs.DirNames("/")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(names) != 0 {
-			t.Fatalf("RemoveAll(%q) left entries: %v", root, names)
-		}
+	if err := fs.MkdirAll("dira/dirb/dirc", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.RemoveAll("."); err != nil {
+		t.Fatal(err)
+	}
+	names, err := fs.DirNames(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 0 {
+		t.Fatalf("RemoveAll left entries: %v", names)
 	}
 }

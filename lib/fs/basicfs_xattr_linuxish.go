@@ -17,18 +17,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func listXattr(path string) ([]string, error) {
+func (file *xattrFile) listAttrNames(buf []byte) (int, error) {
+	return unix.Flistxattr(int(file.Fd()), buf)
+}
+
+func (file *xattrFile) listXattr(path string) ([]string, error) {
 	buf := make([]byte, 1024)
-	size, err := unix.Llistxattr(path, buf)
+	size, err := file.listAttrNames(buf)
 	if errors.Is(err, unix.ERANGE) {
 		// Buffer is too small. Try again with a zero sized buffer to get
 		// the size, then allocate a buffer of the correct size.
-		size, err = unix.Llistxattr(path, nil)
+		size, err = file.listAttrNames(nil)
 		if err != nil {
 			return nil, fmt.Errorf("Listxattr %s: %w", path, err)
 		}
 		buf = make([]byte, size)
-		size, err = unix.Llistxattr(path, buf)
+		size, err = file.listAttrNames(buf)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Listxattr %s: %w", path, err)

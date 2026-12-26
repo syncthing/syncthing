@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"syscall"
 
@@ -19,13 +20,63 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func (f *BasicFilesystem) GetXattr(path string, xattrFilter XattrFilter) ([]protocol.Xattr, error) {
-	path, err := f.rooted(path)
-	if err != nil {
-		return nil, fmt.Errorf("get xattr %s: %w", path, err)
-	}
+const xattrOpenFlags = unix.O_NONBLOCK | unix.O_NOCTTY
 
-	attrs, err := listXattr(path)
+// Keep the descriptor open across listing, comparison and updates.
+type xattrFile struct {
+	*os.File
+}
+
+func (f *BasicFilesystem) openXattr(path string) (*xattrFile, error) {
+	var file *xattrFile
+	err := f.withRoot(func(root filesystemRoot) error {
+		var err error
+		file, err = openXattr(root, path)
+		return err
+	})
+	return file, err
+}
+
+func openXattr(root filesystemRoot, path string) (*xattrFile, error) {
+	// Skip symlinks, including dangling links. Root.OpenFile may follow
+	// a replacement link, so verify the opened file before touching xattrs.
+	info, err := root.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, ErrXattrsNotSupported
+	}
+	file, err := root.OpenFile(path, xattrOpenFlags|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		file.Close()
+		return nil, fmt.Errorf("file changed while opening %s", path)
+	}
+	return &xattrFile{file}, nil
+}
+
+func (f *BasicFilesystem) GetXattr(path string, xattrFilter XattrFilter) ([]protocol.Xattr, error) {
+	file, err := f.openXattr(path)
+	if errors.Is(err, ErrXattrsNotSupported) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return file.getXattrs(path, xattrFilter)
+}
+
+func (file *xattrFile) getXattrs(path string, xattrFilter XattrFilter) ([]protocol.Xattr, error) {
+	attrs, err := file.listXattr(path)
 	if err != nil {
 		return nil, fmt.Errorf("get xattr %s: %w", path, err)
 	}
@@ -37,7 +88,7 @@ func (f *BasicFilesystem) GetXattr(path string, xattrFilter XattrFilter) ([]prot
 			l.Debugf("get xattr %s: skipping attribute %q denied by filter", path, attr)
 			continue
 		}
-		val, err := getXattr(path, attr)
+		val, err := file.getXattr(path, attr)
 		var errNo syscall.Errno
 		if errors.As(err, &errNo) && errNo == 0x5d {
 			// ENOATTR, returned on BSD when asking for an attribute that
@@ -67,7 +118,19 @@ var xattrBufPool = sync.Pool{
 	New: func() any { return make([]byte, 1024) },
 }
 
-func getXattr(path, name string) ([]byte, error) {
+func (file *xattrFile) readAttr(name string, buf []byte) (int, error) {
+	return unix.Fgetxattr(int(file.Fd()), name, buf)
+}
+
+func (file *xattrFile) removeAttr(name string) error {
+	return unix.Fremovexattr(int(file.Fd()), name)
+}
+
+func (file *xattrFile) writeAttr(name string, value []byte) error {
+	return unix.Fsetxattr(int(file.Fd()), name, value, 0)
+}
+
+func (file *xattrFile) getXattr(path, name string) ([]byte, error) {
 	buf := xattrBufPool.Get().([]byte) //nolint:forcetypeassert
 	defer func() {
 		// Put the buffer back in the pool, or not if we're not supposed to
@@ -77,22 +140,22 @@ func getXattr(path, name string) ([]byte, error) {
 		}
 	}()
 
-	size, err := unix.Lgetxattr(path, name, buf)
+	size, err := file.readAttr(name, buf)
 	if errors.Is(err, unix.ERANGE) {
 		// Buffer was too small. Figure out how large it needs to be, and
 		// allocate.
-		size, err = unix.Lgetxattr(path, name, nil)
+		size, err = file.readAttr(name, nil)
 		if err != nil {
-			return nil, fmt.Errorf("Lgetxattr %s %q: %w", path, name, err)
+			return nil, fmt.Errorf("getxattr %s %q: %w", path, name, err)
 		}
 		if size > len(buf) {
 			xattrBufPool.Put(buf)
 			buf = make([]byte, size)
 		}
-		size, err = unix.Lgetxattr(path, name, buf)
+		size, err = file.readAttr(name, buf)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("Lgetxattr %s %q: %w", path, name, err)
+		return nil, fmt.Errorf("getxattr %s %q: %w", path, name, err)
 	}
 
 	if size >= len(buf)/4*3 {
@@ -119,7 +182,12 @@ func (f *BasicFilesystem) SetXattr(path string, xattrs []protocol.Xattr, xattrFi
 	}
 
 	// Get and index the existing attribute set
-	current, err := f.GetXattr(path, xattrFilter)
+	file, err := f.openXattr(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	current, err := file.getXattrs(path, xattrFilter)
 	if err != nil {
 		return fmt.Errorf("set xattrs %s: GetXattr: %w", path, err)
 	}
@@ -128,15 +196,10 @@ func (f *BasicFilesystem) SetXattr(path string, xattrs []protocol.Xattr, xattrFi
 		currentIdx[xa.Name] = i
 	}
 
-	path, err = f.rooted(path)
-	if err != nil {
-		return fmt.Errorf("set xattrs %s: %w", path, err)
-	}
-
 	// Remove all existing xattrs that are not in the new set
 	for _, xa := range current {
 		if _, ok := xattrsIdx[xa.Name]; !ok {
-			if err := unix.Lremovexattr(path, xa.Name); err != nil {
+			if err := file.removeAttr(xa.Name); err != nil {
 				return fmt.Errorf("set xattrs %s: Removexattr %q: %w", path, xa.Name, err)
 			}
 		}
@@ -147,7 +210,7 @@ func (f *BasicFilesystem) SetXattr(path string, xattrs []protocol.Xattr, xattrFi
 		if old, ok := currentIdx[xa.Name]; ok && bytes.Equal(xa.Value, current[old].Value) {
 			continue
 		}
-		if err := unix.Lsetxattr(path, xa.Name, xa.Value, 0); err != nil {
+		if err := file.writeAttr(xa.Name, xa.Value); err != nil {
 			return fmt.Errorf("set xattrs %s: Setxattr %q: %w", path, xa.Name, err)
 		}
 	}

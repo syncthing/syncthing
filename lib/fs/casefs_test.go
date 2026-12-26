@@ -9,12 +9,15 @@ package fs
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestRealCase(t *testing.T) {
@@ -154,22 +157,33 @@ func testCaseFSStat(t *testing.T, fsys Filesystem) {
 	}
 }
 
-func BenchmarkWalkCaseFakeFS100k(b *testing.B) {
-	const entries = 100_000
-	fsys, paths, err := fakefsForTest(entries, 0)
+func BenchmarkWalkCaseFS(b *testing.B) {
+	var fsys Filesystem
+	var paths []string
+	var err error
+	if path := os.Getenv("BENCH_FS_PATH"); path != "" {
+		testingRootCloseDelay = 15 * time.Second
+		b.Cleanup(func() {
+			testingRootCloseDelay = 0
+		})
+		fsys, paths, err = realfsForTest(path)
+	} else {
+		fsys, paths, err = fakefsForTest(100_000, 0)
+	}
 	if err != nil {
 		b.Fatal(err)
 	}
+	entries := len(paths)
 	b.Run("rawfs", func(b *testing.B) {
 		fakefs, ok := unwrapFilesystem[*fakeFS](fsys)
-		if !ok {
-			panic("expected unwrap to fakefs")
+		if ok {
+			fakefs.resetCounters()
 		}
-
-		fakefs.resetCounters()
-		benchmarkWalkFakeFS(b, fsys, paths, 0, "")
-		fakefs.reportMetricsPerOp(b)
-		fakefs.reportMetricsPer(b, entries, "entry")
+		benchmarkWalkFS(b, fsys, paths, 0, "")
+		if ok {
+			fakefs.reportMetricsPerOp(b)
+			fakefs.reportMetricsPer(b, float64(entries), "entry")
+		}
 		b.ReportAllocs()
 	})
 	b.Run("casefs", func(b *testing.B) {
@@ -183,13 +197,14 @@ func BenchmarkWalkCaseFakeFS100k(b *testing.B) {
 		}
 
 		fakefs, ok := unwrapFilesystem[*fakeFS](fsys)
-		if !ok {
-			panic("expected unwrap to fakefs")
+		if ok {
+			fakefs.resetCounters()
 		}
-		fakefs.resetCounters()
-		benchmarkWalkFakeFS(b, casefs, paths, 0, "")
-		fakefs.reportMetricsPerOp(b)
-		fakefs.reportMetricsPer(b, entries, "entry")
+		benchmarkWalkFS(b, casefs, paths, 0, "")
+		if ok {
+			fakefs.reportMetricsPerOp(b)
+			fakefs.reportMetricsPer(b, float64(entries), "entry")
+		}
 		b.ReportAllocs()
 	})
 	var otherOpPath string
@@ -213,29 +228,41 @@ func BenchmarkWalkCaseFakeFS100k(b *testing.B) {
 		}
 
 		fakefs, ok := unwrapFilesystem[*fakeFS](fsys)
-		if !ok {
-			panic("expected unwrap to fakefs")
+		if ok {
+			fakefs.resetCounters()
 		}
-
-		fakefs.resetCounters()
-		benchmarkWalkFakeFS(b, casefs, paths, otherOpEvery, otherOpPath)
-		fakefs.reportMetricsPerOp(b)
-		fakefs.reportMetricsPer(b, entries, "entry")
+		benchmarkWalkFS(b, casefs, paths, otherOpEvery, otherOpPath)
+		if ok {
+			fakefs.reportMetricsPerOp(b)
+			fakefs.reportMetricsPer(b, float64(entries), "entry")
+		}
 		b.ReportAllocs()
 	})
 }
 
-func benchmarkWalkFakeFS(b *testing.B, fsys Filesystem, paths []string, otherOpEvery int, otherOpPath string) {
+func benchmarkWalkFS(b *testing.B, fsys Filesystem, paths []string, otherOpEvery int, otherOpPath string) {
 	// Simulate a scanner pass over the filesystem. First walk it to
 	// discover all names, then stat each name individually to check if it's
 	// been deleted or not (pretending that they all existed in the
 	// database).
 
+	// NewFilesystem already installs metricsFS below the walk layer.
+	metrics, ok := unwrapFilesystem[*metricsFS](fsys)
+	if !ok {
+		b.Fatal("missing metricsFS")
+	}
+	root := metrics.next.URI()
+	registry := prometheus.NewRegistry()
+	for _, counter := range []*prometheus.CounterVec{metricTotalOperationsCount, metricTotalOperationSeconds, metricTotalBytesCount} {
+		counter.DeletePartialMatch(prometheus.Labels{"root": root})
+		registry.MustRegister(counter)
+	}
+
 	var ms0 runtime.MemStats
 	runtime.ReadMemStats(&ms0)
 	t0 := time.Now()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if err := doubleWalkFSWithOtherOps(fsys, paths, otherOpEvery, otherOpPath); err != nil {
 			b.Fatal(err)
 		}
@@ -249,6 +276,27 @@ func benchmarkWalkFakeFS(b *testing.B, fsys Filesystem, paths []string, otherOpE
 	b.ReportMetric(float64(t1.Sub(t0))/float64(b.N)/float64(len(paths)), "ns/entry")
 	b.ReportMetric(float64(ms1.Mallocs-ms0.Mallocs)/float64(b.N)/float64(len(paths)), "allocs/entry")
 	b.ReportMetric(float64(ms1.TotalAlloc-ms0.TotalAlloc)/float64(b.N)/float64(len(paths)), "B/entry")
+
+	families, err := registry.Gather()
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, family := range families {
+		for _, metric := range family.Metric {
+			var op, metricRoot string
+			for _, label := range metric.Label {
+				switch label.GetName() {
+				case "operation":
+					op = label.GetValue()
+				case "root":
+					metricRoot = label.GetValue()
+				}
+			}
+			if metricRoot == root {
+				b.Logf("%s %s = %g", op, strings.TrimPrefix(family.GetName(), "syncthing_fs_"), metric.GetCounter().GetValue())
+			}
+		}
+	}
 }
 
 func TestStressCaseFS(t *testing.T) {
@@ -297,7 +345,7 @@ func doubleWalkFS(fsys Filesystem, paths []string) error {
 
 func doubleWalkFSWithOtherOps(fsys Filesystem, paths []string, otherOpEvery int, otherOpPath string) error {
 	i := 0
-	if err := fsys.Walk("/", func(path string, info FileInfo, err error) error {
+	if err := fsys.Walk(".", func(path string, info FileInfo, err error) error {
 		i++
 		if otherOpEvery != 0 && i%otherOpEvery == 0 {
 			if _, err := fsys.Lstat(otherOpPath); err != nil {
@@ -330,7 +378,7 @@ func fakefsForTest(nfiles int, latency time.Duration, opts ...Option) (Filesyste
 	fsys := NewFilesystem(FilesystemTypeFake, fmt.Sprintf("fakefsForBenchmark?files=%d&insens=true&latency=%s", nfiles, latency), opts...)
 
 	var paths []string
-	if err := fsys.Walk("/", func(path string, info FileInfo, err error) error {
+	if err := fsys.Walk(".", func(path string, info FileInfo, err error) error {
 		paths = append(paths, path)
 		return err
 	}); err != nil {
@@ -338,6 +386,22 @@ func fakefsForTest(nfiles int, latency time.Duration, opts ...Option) (Filesyste
 	}
 	if len(paths) < nfiles {
 		return nil, nil, errors.New("didn't find enough stuff")
+	}
+
+	slices.Sort(paths)
+
+	return fsys, paths, nil
+}
+
+func realfsForTest(path string) (Filesystem, []string, error) {
+	fsys := NewFilesystem(FilesystemTypeBasic, path)
+
+	var paths []string
+	if err := fsys.Walk(".", func(path string, info FileInfo, err error) error {
+		paths = append(paths, path)
+		return err
+	}); err != nil {
+		return nil, nil, err
 	}
 
 	slices.Sort(paths)

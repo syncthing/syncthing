@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/syncthing/syncthing/internal/fsutil"
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/config"
 	"github.com/syncthing/syncthing/lib/fs"
@@ -366,7 +367,7 @@ func findAllVersions(fs fs.Filesystem, filePath string) []string {
 
 	// Glob according to the new file~timestamp.ext pattern.
 	pattern := filepath.Join(inFolderPath, TagFilename(file, timeGlob))
-	versions, err := fs.Glob(pattern)
+	versions, err := fsutil.Glob(fs, pattern)
 	if err != nil {
 		slog.Warn("Failed to glob for versions", slog.String("pattern", pattern), slogutil.Error(err))
 		return nil

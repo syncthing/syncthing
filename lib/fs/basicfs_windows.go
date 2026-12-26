@@ -20,15 +20,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const optNoFollow = 0 // not defined for Windows
-
 var errNotSupported = errors.New("symlinks not supported")
 
-func (BasicFilesystem) ReadSymlink(path string) (string, error) {
+func (*BasicFilesystem) ReadSymlink(path string) (string, error) {
 	return "", errNotSupported
 }
 
-func (BasicFilesystem) CreateSymlink(target, name string) error {
+func (*BasicFilesystem) CreateSymlink(target, name string) error {
 	return errNotSupported
 }
 
@@ -131,18 +129,14 @@ func (f *BasicFilesystem) Lchown(name, uid, gid string) error {
 }
 
 func (f *BasicFilesystem) Remove(name string) error {
-	name, err := f.rooted(name)
-	if err != nil {
-		return err
-	}
-	err = os.Remove(name)
-	if os.IsPermission(err) {
-		// Try to remove the read-only attribute and try again
-		if os.Chmod(name, 0o600) == nil {
-			err = os.Remove(name)
+	return f.withRoot(func(root filesystemRoot) error {
+		err := root.Remove(name)
+		// Clear the read-only attribute and retry.
+		if os.IsPermission(err) && root.Chmod(name, 0o600) == nil {
+			return root.Remove(name)
 		}
-	}
-	return err
+		return err
+	})
 }
 
 // unrootedChecked returns the path relative to the folder root (same as
@@ -192,13 +186,13 @@ func (f *BasicFilesystem) resolveWin83(absPath string) string {
 	}
 	// Failed getting the long path. Return the part of the path which is
 	// already a long path.
-	lowerRoot := UnicodeLowercaseNormalized(f.root)
+	lowerRoot := UnicodeLowercaseNormalized(f.rootPath)
 	for absPath = filepath.Dir(absPath); strings.HasPrefix(UnicodeLowercaseNormalized(absPath), lowerRoot); absPath = filepath.Dir(absPath) {
 		if !isMaybeWin83(absPath) {
 			return absPath
 		}
 	}
-	return f.root
+	return f.rootPath
 }
 
 func isMaybeWin83(absPath string) bool {
@@ -282,7 +276,7 @@ func evalSymlinks(in string) (string, error) {
 // watchPaths adjust the folder root for use with the notify backend and the
 // corresponding absolute path to be passed to notify to watch name.
 func (f *BasicFilesystem) watchPaths(name string) (string, []string, error) {
-	root, err := evalSymlinks(f.root)
+	root, err := evalSymlinks(f.rootPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -303,8 +297,8 @@ func (f *BasicFilesystem) watchPaths(name string) (string, []string, error) {
 
 	// Events returned from fs watching are all over the place, so allow
 	// both the user's input and the result of "canonicalizing" the path.
-	if roots[0] != f.root {
-		roots = append(roots, f.root)
+	if roots[0] != f.rootPath {
+		roots = append(roots, f.rootPath)
 	}
 
 	return filepath.Join(absName, "..."), roots, nil
