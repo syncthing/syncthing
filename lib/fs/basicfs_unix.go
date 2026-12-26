@@ -9,43 +9,43 @@
 package fs
 
 import (
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
-const optNoFollow = syscall.O_NOFOLLOW
-
 func (f *BasicFilesystem) CreateSymlink(target, name string) error {
-	name, err := f.rooted(name)
-	if err != nil {
-		return err
-	}
-	return os.Symlink(target, name)
+	return f.withRoot(func(root filesystemRoot) error {
+		return root.Symlink(target, name)
+	})
 }
 
 func (f *BasicFilesystem) ReadSymlink(name string) (string, error) {
-	name, err := f.rooted(name)
-	if err != nil {
-		return "", err
-	}
-	return os.Readlink(name)
+	var target string
+	err := f.withRoot(func(root filesystemRoot) error {
+		var err error
+		target, err = root.Readlink(name)
+		return err
+	})
+	return target, err
 }
 
 // Unhide is a noop on unix, as unhiding files requires renaming them.
 // We still check that the relative path does not try to escape the root
 func (f *BasicFilesystem) Unhide(name string) error {
-	_, err := f.rooted(name)
-	return err
+	return f.withRoot(func(root filesystemRoot) error {
+		_, err := root.Lstat(name)
+		return err
+	})
 }
 
 // Hide is a noop on unix, as hiding files requires renaming them.
 // We still check that the relative path does not try to escape the root
 func (f *BasicFilesystem) Hide(name string) error {
-	_, err := f.rooted(name)
-	return err
+	return f.withRoot(func(root filesystemRoot) error {
+		_, err := root.Lstat(name)
+		return err
+	})
 }
 
 func (*BasicFilesystem) Roots() ([]string, error) {
@@ -53,10 +53,6 @@ func (*BasicFilesystem) Roots() ([]string, error) {
 }
 
 func (f *BasicFilesystem) Lchown(name, uid, gid string) error {
-	name, err := f.rooted(name)
-	if err != nil {
-		return err
-	}
 	nuid, err := strconv.Atoi(uid)
 	if err != nil {
 		return err
@@ -65,15 +61,15 @@ func (f *BasicFilesystem) Lchown(name, uid, gid string) error {
 	if err != nil {
 		return err
 	}
-	return os.Lchown(name, nuid, ngid)
+	return f.withRoot(func(root filesystemRoot) error {
+		return root.Lchown(name, nuid, ngid)
+	})
 }
 
 func (f *BasicFilesystem) Remove(name string) error {
-	name, err := f.rooted(name)
-	if err != nil {
-		return err
-	}
-	return os.Remove(name)
+	return f.withRoot(func(root filesystemRoot) error {
+		return root.Remove(name)
+	})
 }
 
 // unrootedChecked returns the path relative to the folder root (same as
@@ -89,15 +85,11 @@ func (f *BasicFilesystem) unrootedChecked(absPath string, roots []string) (strin
 		if absPath+string(PathSeparator) == root {
 			return ".", nil
 		}
-		if strings.HasPrefix(absPath, root) {
-			return rel(absPath, root), nil
+		if rel, err := filepath.Rel(root, absPath); err == nil && filepath.IsLocal(rel) {
+			return rel, nil
 		}
 	}
 	return "", f.newErrWatchEventOutsideRoot(absPath, roots)
-}
-
-func rel(path, prefix string) string {
-	return strings.TrimPrefix(strings.TrimPrefix(path, prefix), string(PathSeparator))
 }
 
 var evalSymlinks = filepath.EvalSymlinks
@@ -105,7 +97,7 @@ var evalSymlinks = filepath.EvalSymlinks
 // watchPaths adjust the folder root for use with the notify backend and the
 // corresponding absolute path to be passed to notify to watch name.
 func (f *BasicFilesystem) watchPaths(name string) (string, []string, error) {
-	root, err := evalSymlinks(f.root)
+	root, err := evalSymlinks(f.rootPath)
 	if err != nil {
 		return "", nil, err
 	}
