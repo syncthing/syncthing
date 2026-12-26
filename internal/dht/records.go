@@ -72,7 +72,7 @@ func recordPrefix(encrypted bool) string {
 }
 
 func recordIDForSigner(key ed25519.PrivateKey, encrypted bool) string {
-	keyStr := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	keyStr := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey)) //nolint:forcetypeassert
 	return recordPrefix(encrypted) + keyStr
 }
 
