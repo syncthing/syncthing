@@ -22,6 +22,7 @@ import (
 	"maps"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -960,6 +961,30 @@ func (s *service) ExternalAddresses() []string {
 	}
 	s.listenersMut.RUnlock()
 	return stringutil.UniqueTrimmedStrings(addrs)
+}
+
+// ExternalIPs returns public IPs observed by the QUIC listeners' STUN
+// services. (Or other listeners with an ExternalIPs() method, but currently
+// that's just QUIC/STUN.)
+func (s *service) ExternalIPs() []netip.Addr {
+	s.listenersMut.RLock()
+	defer s.listenersMut.RUnlock()
+	var ips []netip.Addr
+	for _, listener := range s.listeners {
+		if source, ok := listener.(interface{ ExternalIPs() []netip.Addr }); ok {
+			ips = append(ips, source.ExternalIPs()...)
+		}
+	}
+	slices.SortFunc(ips, netip.Addr.Compare)
+	return slices.Compact(ips)
+}
+
+func publicIP(ip netip.Addr) []netip.Addr {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+		return nil
+	}
+	return []netip.Addr{ip}
 }
 
 func (s *service) ListenerStatus() map[string]ListenerStatusEntry {

@@ -13,12 +13,14 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/thejerf/suture/v4"
 
+	"github.com/syncthing/syncthing/internal/db"
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/config"
 	"github.com/syncthing/syncthing/lib/connections/registry"
@@ -37,7 +39,22 @@ import (
 type Manager interface {
 	FinderService
 	ChildErrors() map[string]error
+	P2PStats() P2PStats
 }
+
+type P2PStats struct {
+	Mode   string
+	Peers  int
+	Values int
+}
+
+const (
+	globalCacheTime    = 5 * time.Minute
+	globalNegCacheTime = time.Minute // usually overridden by the servers
+
+	p2pCacheTime    = 15 * time.Minute
+	p2pNegCacheTime = 5 * time.Minute
+)
 
 type manager struct {
 	*suture.Supervisor
@@ -48,13 +65,14 @@ type manager struct {
 	evLogger      events.Logger
 	addressLister AddressLister
 	registry      *registry.Registry
+	kv            db.KV
 
 	mut     sync.RWMutex
 	finders map[string]cachedFinder
 	tokens  map[string]suture.ServiceToken
 }
 
-func NewManager(myID protocol.DeviceID, cfg config.Wrapper, cert tls.Certificate, evLogger events.Logger, lister AddressLister, registry *registry.Registry) Manager {
+func NewManager(myID protocol.DeviceID, cfg config.Wrapper, cert tls.Certificate, evLogger events.Logger, lister AddressLister, registry *registry.Registry, kv db.KV) Manager {
 	m := &manager{
 		Supervisor:    suture.New("discover.Manager", svcutil.SpecWithDebugLogger()),
 		myID:          myID,
@@ -63,6 +81,7 @@ func NewManager(myID protocol.DeviceID, cfg config.Wrapper, cert tls.Certificate
 		evLogger:      evLogger,
 		addressLister: lister,
 		registry:      registry,
+		kv:            kv,
 		finders:       make(map[string]cachedFinder),
 		tokens:        make(map[string]suture.ServiceToken),
 	}
@@ -73,8 +92,8 @@ func NewManager(myID protocol.DeviceID, cfg config.Wrapper, cert tls.Certificate
 func (m *manager) serve(ctx context.Context) error {
 	m.cfg.Subscribe(m)
 	m.CommitConfiguration(config.Configuration{}, m.cfg.RawCopy())
+	defer m.cfg.Unsubscribe(m)
 	<-ctx.Done()
-	m.cfg.Unsubscribe(m)
 	return nil
 }
 
@@ -131,8 +150,8 @@ func (*manager) Error() error {
 }
 
 func (m *manager) ChildErrors() map[string]error {
-	children := make(map[string]error, len(m.finders))
 	m.mut.RLock()
+	children := make(map[string]error, len(m.finders))
 	for _, f := range m.finders {
 		children[f.String()] = f.Error()
 	}
@@ -185,7 +204,7 @@ func (m *manager) Cache() map[protocol.DeviceID]CacheEntry {
 	return res
 }
 
-func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool) {
+func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bool) {
 	m.mut.Lock()
 	defer m.mut.Unlock()
 	toIdentities := make(map[string]struct{})
@@ -198,6 +217,18 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 	if to.Options.LocalAnnEnabled {
 		toIdentities[ipv4Identity(to.Options.LocalAnnPort)] = struct{}{}
 		toIdentities[ipv6Identity(to.Options.LocalAnnMCAddr)] = struct{}{}
+	}
+
+	if to.Options.P2PDiscoveryEnabled {
+		identity := p2pIdentity(to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled)
+		toIdentities[identity] = struct{}{}
+	}
+
+	// Remove local & p2p discovery if the key changed
+	if to.Options.RawDiscoveryEncryptionKey != from.Options.RawDiscoveryEncryptionKey {
+		m.removeLocked(ipv4Identity(to.Options.LocalAnnPort))
+		m.removeLocked(ipv6Identity(to.Options.LocalAnnMCAddr))
+		m.removeLocked(p2pIdentity(to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled))
 	}
 
 	// Remove things that we're not expected to have.
@@ -220,19 +251,19 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 				slog.Warn("Failed to initialize global discovery", slogutil.Error(err))
 				continue
 			}
-
-			// Each global discovery server gets its results cached for five
-			// minutes, and is not asked again for a minute when it's returned
-			// unsuccessfully.
-			m.addLocked(identity, gd, 5*time.Minute, time.Minute)
+			m.addLocked(identity, gd, globalCacheTime, globalNegCacheTime)
 		}
 	}
 
+	var discoKey *[32]byte
 	if to.Options.LocalAnnEnabled {
+		if discoKey == nil {
+			discoKey = to.Options.DiscoveryEncryptionKey()
+		}
 		// v4 broadcasts
 		v4Identity := ipv4Identity(to.Options.LocalAnnPort)
 		if _, ok := m.finders[v4Identity]; !ok {
-			bcd, err := NewLocal(m.myID, fmt.Sprintf(":%d", to.Options.LocalAnnPort), m.addressLister, m.evLogger)
+			bcd, err := NewLocal(m.myID, fmt.Sprintf(":%d", to.Options.LocalAnnPort), m.addressLister, m.evLogger, discoKey)
 			if err != nil {
 				slog.Warn("Failed to initialize IPv4 local discovery", slogutil.Error(err))
 			} else {
@@ -243,7 +274,7 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 		// v6 multicasts
 		v6Identity := ipv6Identity(to.Options.LocalAnnMCAddr)
 		if _, ok := m.finders[v6Identity]; !ok {
-			mcd, err := NewLocal(m.myID, to.Options.LocalAnnMCAddr, m.addressLister, m.evLogger)
+			mcd, err := NewLocal(m.myID, to.Options.LocalAnnMCAddr, m.addressLister, m.evLogger, discoKey)
 			if err != nil {
 				slog.Warn("Failed to initialize IPv6 local discovery", slogutil.Error(err))
 			} else {
@@ -252,5 +283,41 @@ func (m *manager) CommitConfiguration(_, to config.Configuration) (handled bool)
 		}
 	}
 
+	if to.Options.P2PDiscoveryEnabled {
+		if discoKey == nil {
+			discoKey = to.Options.DiscoveryEncryptionKey()
+		}
+		ident := p2pIdentity(to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled)
+		if _, ok := m.finders[ident]; !ok {
+			listenAddresses := []netip.AddrPort{netip.MustParseAddrPort("[::]:0"), netip.MustParseAddrPort("0.0.0.0:0")}
+			bootstrapPeers := to.Options.P2PDiscoveryBootstrapPeers()
+			dht, err := NewPeerToPeerDiscovery(m.cert, m.addressLister, m.evLogger, m.kv, listenAddresses, bootstrapPeers, to.Options.P2PDiscoveryQueryOnly, to.Options.NATEnabled, discoKey)
+			if err != nil {
+				slog.Warn("Failed to initialize peer-to-peer discovery", slogutil.Error(err))
+			} else {
+				m.addLocked(ident, dht, p2pCacheTime, p2pNegCacheTime)
+			}
+		}
+	}
+
 	return true
+}
+
+// P2PStats returns statistics about the currently running peer-to-peer
+// discovery.
+func (m *manager) P2PStats() P2PStats {
+	m.mut.RLock()
+	defer m.mut.RUnlock()
+
+	for _, f := range m.finders {
+		if p2p, ok := f.Finder.(*PeerToPeerDiscovery); ok {
+			return P2PStats{
+				Mode:   p2p.Mode(),
+				Peers:  p2p.NumPeers(),
+				Values: p2p.NumValues(),
+			}
+		}
+	}
+
+	return P2PStats{}
 }

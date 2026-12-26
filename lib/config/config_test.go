@@ -97,6 +97,9 @@ func TestDefaultValues(t *testing.T) {
 			ConnectionPriorityTCPWAN:  30,
 			ConnectionPriorityQUICWAN: 40,
 			ConnectionPriorityRelay:   50,
+
+			P2PDiscoveryEnabled:           true,
+			RawP2PDiscoveryBootstrapPeers: []string{"default"},
 		},
 		Defaults: Defaults{
 			Folder: FolderConfiguration{
@@ -304,6 +307,9 @@ func TestOverriddenValues(t *testing.T) {
 		ConnectionPriorityTCPWAN:  50,
 		ConnectionPriorityQUICWAN: 55,
 		ConnectionPriorityRelay:   9000,
+
+		P2PDiscoveryEnabled:           true,
+		RawP2PDiscoveryBootstrapPeers: []string{"default"},
 	}
 	expectedPath := "/media/syncthing"
 
