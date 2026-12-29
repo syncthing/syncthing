@@ -13,6 +13,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/syncthing/syncthing/internal/reuseport"
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/build"
 	"github.com/syncthing/syncthing/lib/netutil"
@@ -125,7 +126,7 @@ func writeBroadcasts(ctx context.Context, inbox <-chan []byte, port int) error {
 }
 
 func readBroadcasts(ctx context.Context, outbox chan<- recv, port int) error {
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+	conn, err := reuseport.ListenPacket("udp4", (&net.UDPAddr{Port: port}).String())
 	if err != nil {
 		l.Debugln(err)
 		return err
