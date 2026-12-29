@@ -257,9 +257,7 @@ func (m *manager) CommitConfiguration(from, to config.Configuration) (handled bo
 
 	var discoKey *[32]byte
 	if to.Options.LocalAnnEnabled {
-		if discoKey == nil {
-			discoKey = to.Options.DiscoveryEncryptionKey()
-		}
+		discoKey = to.Options.DiscoveryEncryptionKey()
 		// v4 broadcasts
 		v4Identity := ipv4Identity(to.Options.LocalAnnPort)
 		if _, ok := m.finders[v4Identity]; !ok {

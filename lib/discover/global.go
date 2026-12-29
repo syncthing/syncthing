@@ -23,8 +23,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http2"
-
 	"github.com/syncthing/syncthing/internal/slogutil"
 	"github.com/syncthing/syncthing/lib/build"
 	"github.com/syncthing/syncthing/lib/connections/registry"
@@ -123,12 +121,13 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 	tlsCfg.Certificates = []tls.Certificate{cert}
 	var announceClient httpClient = &contextClient{&http.Client{
 		Timeout: requestTimeout,
-		Transport: http2EnabledTransport(&http.Transport{
+		Transport: &http.Transport{
 			DialContext:       dialContext,
 			Proxy:             http.ProxyFromEnvironment,
 			DisableKeepAlives: true, // announcements are few and far between, so don't keep the connection open
 			TLSClientConfig:   tlsCfg,
-		}),
+			ForceAttemptHTTP2: true,
+		},
 	}}
 	if opts.id != "" {
 		announceClient = newIDCheckingHTTPClient(announceClient, devID)
@@ -140,12 +139,13 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 	tlsCfg.InsecureSkipVerify = opts.insecure //nolint:gosec // when requested by user
 	var queryClient httpClient = &contextClient{&http.Client{
 		Timeout: requestTimeout,
-		Transport: http2EnabledTransport(&http.Transport{
-			DialContext:     dialer.DialContext,
-			Proxy:           http.ProxyFromEnvironment,
-			IdleConnTimeout: time.Second,
-			TLSClientConfig: tlsCfg,
-		}),
+		Transport: &http.Transport{
+			DialContext:       dialer.DialContext,
+			Proxy:             http.ProxyFromEnvironment,
+			IdleConnTimeout:   time.Second,
+			TLSClientConfig:   tlsCfg,
+			ForceAttemptHTTP2: true,
+		},
 	}}
 	if opts.id != "" {
 		queryClient = newIDCheckingHTTPClient(queryClient, devID)
@@ -502,9 +502,4 @@ func ipv4Identity(port int) string {
 
 func ipv6Identity(addr string) string {
 	return "IPv6 local multicast discovery on address " + addr
-}
-
-func http2EnabledTransport(t *http.Transport) *http.Transport {
-	_ = http2.ConfigureTransport(t)
-	return t
 }
