@@ -170,6 +170,7 @@
     "For the following folders an error occurred while starting to watch for changes. It will be retried every minute, so the errors might go away soon. If they persist, try to fix the underlying issue and ask for help if you can't.": "For the following folders an error occurred while starting to watch for changes. It will be retried every minute, so the errors might go away soon. If they persist, try to fix the underlying issue and ask for help if you can't.",
     "Full Rescan Interval (s)": "Full Rescan Interval (s)",
     "GUI": "GUI",
+    "GUI / API HTTPS Certificate": "Certificat GUI / API HTTPS",
     "GUI Authentication Password": "Parolă Interfaţă",
     "GUI Authentication User": "User Interfaţă",
     "GUI Authentication: Set User and Password": "GUI Authentication: Set User and Password",

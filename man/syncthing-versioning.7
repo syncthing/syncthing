@@ -27,7 +27,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "SYNCTHING-VERSIONING" "7" "Oct 21, 2026" "v2.1.0" "Syncthing"
+.TH "SYNCTHING-VERSIONING" "7" "Dec 24, 2026" "v2.2.0" "Syncthing"
 .SH NAME
 syncthing-versioning \- Keep automatic backups of deleted files by other nodes
 .sp
@@ -65,7 +65,12 @@ A \fI\%configuration option\fP is
 available to clean the trash can from files older than a specified number of
 days.  If this is set to a positive number of days, files will be removed when
 they have been in the trash can that long.  Setting this to zero prevents any
-files from being removed from the trash can automatically.
+files from being removed based on age.
+.sp
+The \fI\%maxSize\fP option (added in 2.2.0) limits
+the total size of files in the trash can. During cleanup, files past the age
+limit are removed first, then the oldest remaining files are removed until
+the total size fits within the limit. Zero means unlimited.
 .SH SIMPLE FILE VERSIONING
 .sp
 With “Simple File Versioning” files are moved to the \fB\&.stversions\fP folder when
@@ -76,6 +81,12 @@ versions of the file it should \fI\%keep\fP\&.  For
 example, if you set this value to 5, if a file is replaced 5 times on a remote
 device, you will see 5 time\-stamped versions on that file in the \fB\&.stversions\fP
 folder on the other devices sharing the same folder.
+.sp
+The \fI\%maxSize\fP option (added in 2.2.0) also
+applies to simple versioning. During cleanup, version count and age limits
+are applied first, then the oldest remaining versions across all files are
+removed until their total size fits within the limit. Versions are ordered
+by the timestamp in their filename. Zero means unlimited.
 .SH STAGGERED FILE VERSIONING
 .sp
 With “Staggered File Versioning” files are also moved to the \fB\&.stversions\fP
@@ -320,6 +331,7 @@ example of such a section in the XML:
         <fsType>basic</fsType>
         <param key=\(dqcleanoutDays\(dq val=\(dq0\(dq></param>
         <param key=\(dqkeep\(dq val=\(dq5\(dq></param>
+        <param key=\(dqmaxSize\(dq val=\(dq0\(dq></param>
     </versioning>
 </folder>
 .EE
@@ -376,6 +388,13 @@ implementation under this element.
 .B versioning.params.cleanoutDays
 The number of days to keep files in the versions folder.  Zero means to keep
 forever.  Older elements encountered during cleanup are removed.
+.UNINDENT
+.INDENT 0.0
+.TP
+.B versioning.params.maxSize
+The maximum total size of versioned files, in bytes. Zero means unlimited.
+During cleanup, the oldest files are removed until the total size fits
+within this limit, after applying age and version count limits.
 .UNINDENT
 .INDENT 0.0
 .TP

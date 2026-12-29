@@ -27,7 +27,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "SYNCTHING-CONFIG" "5" "Oct 21, 2026" "v2.1.0" "Syncthing"
+.TH "SYNCTHING-CONFIG" "5" "Dec 24, 2026" "v2.2.0" "Syncthing"
 .SH NAME
 syncthing-config \- Syncthing Configuration
 .SH OVERVIEW
@@ -47,6 +47,16 @@ $HOME/Library/Application Support/Syncthing
 .EE
 .UNINDENT
 .UNINDENT
+.sp
+To find the paths used by a running instance, open the web GUI and select
+\fBHelp\fP > \fBAbout\fP > \fBPaths\fP\&. Look for \fBConfiguration Directory\fP,
+\fBConfiguration File\fP, and \fBDatabase Location\fP\&. If prompted, sign in
+to view the paths.
+.sp
+From the command line, run \fBsyncthing paths\fP as the user that runs
+Syncthing. If the service uses \fB\-\-home\fP or the \fB\-\-config\fP and \fB\-\-data\fP
+pair, pass the same options to \fBsyncthing paths\fP\&. The output lists the
+configuration file and the index database separately.
 .SH DESCRIPTION
 .sp
 Changed in version 1.27.0: The default location of the configuration and database directory on
@@ -715,6 +725,19 @@ Syncthing to reuse data blocks between files (even in different
 folders), but requires maintaining an index of every individual block’s
 hash. This index can be costly for large folders, so indexing can be
 disabled with the tradeoff of using more bandwidth for transfers.
+.UNINDENT
+.INDENT 0.0
+.TP
+.B crossFolderBlockReuse
+Added in version 2.2.1.
+
+.sp
+Whether to allow reuse of block data between folders when syncing; defaults
+to \fBtrue\fP\&. Cross\-folder block reuse avoids downloading data for a folder
+that is already available locally in a different folder. The tradeoff is
+that looking for that data requires more database lookups, and that it
+enables peers who know the block hash of data in a different folder to
+acquire a copy of it. For full folder isolation, set it to \fBfalse\fP\&.
 .UNINDENT
 .SH DEVICE ELEMENT
 .INDENT 0.0
