@@ -152,6 +152,11 @@ func (opts *OptionsConfiguration) prepare(guiPWIsSet bool) {
 	if opts.URAccepted > 0 && opts.URUniqueID == "" {
 		opts.URUniqueID = rand.String(8)
 	}
+
+	// Global discovery is incompatible with using a discovery encryption key.
+	if opts.RawDiscoveryEncryptionKey != "" {
+		opts.GlobalAnnEnabled = false
+	}
 }
 
 // RequiresRestartOnly returns a copy with only the attributes that require

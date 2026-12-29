@@ -1774,6 +1774,12 @@ angular.module('syncthing.core')
             hideModal('#settings');
         };
 
+        $scope.$watch('tmpOptions.discoveryEncryptionKey', function (key) {
+            if (key) {
+                $scope.tmpOptions.globalAnnounceEnabled = false;
+            }
+        });
+
         $scope.toggleDiscoveryKeyVisibility = function () {
             $scope.showDiscoveryKey = !$scope.showDiscoveryKey;
         };
