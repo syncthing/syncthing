@@ -1374,6 +1374,44 @@ func TestConfigPostDupFolder(t *testing.T) {
 	}
 }
 
+func TestConfigFoldersPostWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	// Posting a folder config without a path must be rejected with 400,
+	// regardless of the default folder having a path or not. Silently
+	// inheriting the default folder's path can expose it to a device the
+	// folder was never meant to be shared with.
+
+	cfg := newMockedConfig()
+	cfg.GUIReturns(config.GUIConfiguration{APIKey: testAPIKey, RawAddress: "127.0.0.1:0"})
+	cfg.DefaultFolderReturns(config.FolderConfiguration{ID: "default", Path: "some-default-folder"})
+	baseURL := startHTTP(t, cfg)
+
+	resp := httpRequest(http.MethodPost, baseURL+"/rest/config/folders", map[string]any{"id": "no-path"}, "", "", testAPIKey, "", "", "", nil, t)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Error("Expected 400 Bad Request, not", resp.Status)
+	}
+}
+
+func TestConfigFoldersPutListWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	// Replacing the folder list with an entry that has no path must be
+	// rejected with 400, not silently inherit the default folder's path.
+
+	cfg := newMockedConfig()
+	cfg.GUIReturns(config.GUIConfiguration{APIKey: testAPIKey, RawAddress: "127.0.0.1:0"})
+	cfg.DefaultFolderReturns(config.FolderConfiguration{ID: "default", Path: "some-default-folder"})
+	baseURL := startHTTP(t, cfg)
+
+	resp := httpRequest(http.MethodPut, baseURL+"/rest/config/folders", []map[string]any{{"id": "no-path"}}, "", "", testAPIKey, "", "", "", nil, t)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Error("Expected 400 Bad Request, not", resp.Status)
+	}
+}
+
 func testConfigPost(t *testing.T, data io.Reader) (*http.Response, error) {
 	t.Helper()
 

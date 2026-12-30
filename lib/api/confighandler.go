@@ -74,8 +74,15 @@ func (c *configMuxBuilder) registerFolders(path string) {
 		defaultFolder := c.cfg.DefaultFolder()
 		for i, bs := range data {
 			folders[i] = defaultFolder.Copy()
+			// The path must come from the request body itself, so the folder
+			// cannot silently inherit the default folder's path.
+			folders[i].Path = ""
 			if err := json.Unmarshal(bs, &folders[i]); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if folders[i].Path == "" {
+				http.Error(w, "folder has empty path", http.StatusBadRequest)
 				return
 			}
 		}
@@ -90,7 +97,11 @@ func (c *configMuxBuilder) registerFolders(path string) {
 	})
 
 	c.HandlerFunc(http.MethodPost, path, func(w http.ResponseWriter, r *http.Request) {
-		c.adjustFolder(w, r, c.cfg.DefaultFolder(), false)
+		folder := c.cfg.DefaultFolder()
+		// The path must come from the request body itself, so the folder
+		// cannot silently inherit the default folder's path.
+		folder.Path = ""
+		c.adjustFolder(w, r, folder, false)
 	})
 }
 
@@ -140,7 +151,11 @@ func (c *configMuxBuilder) registerFolder(path string) {
 	})
 
 	c.Handle(http.MethodPut, path, func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
-		c.adjustFolder(w, r, c.cfg.DefaultFolder(), false)
+		folder := c.cfg.DefaultFolder()
+		// The path must come from the request body itself, so the folder
+		// cannot silently inherit the default folder's path.
+		folder.Path = ""
+		c.adjustFolder(w, r, folder, false)
 	})
 
 	c.Handle(http.MethodPatch, path, func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
@@ -340,6 +355,10 @@ func (c *configMuxBuilder) adjustConfig(w http.ResponseWriter, r *http.Request) 
 func (c *configMuxBuilder) adjustFolder(w http.ResponseWriter, r *http.Request, folder config.FolderConfiguration, defaults bool) {
 	if err := unmarshalTo(r.Body, &folder); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if !defaults && folder.Path == "" {
+		http.Error(w, "folder has empty path", http.StatusBadRequest)
 		return
 	}
 	waiter, err := c.cfg.Modify(func(cfg *config.Configuration) {
