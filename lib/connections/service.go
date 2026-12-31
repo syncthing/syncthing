@@ -1345,7 +1345,7 @@ func (c *deviceConnectionTracker) accountAddedConnection(conn protocol.Connectio
 	metricDeviceActiveConnections.WithLabelValues(d.String()).Inc()
 
 	// Close any connections we no longer want to retain.
-	c.closeWorsePriorityConnectionsLocked(d, conn.Priority()-upgradeThreshold)
+	c.closeWorsePriorityConnectionsLocked(d, conn.Priority()+upgradeThreshold)
 }
 
 func (c *deviceConnectionTracker) accountRemovedConnection(conn protocol.Connection) {
