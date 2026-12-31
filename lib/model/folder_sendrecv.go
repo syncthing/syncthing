@@ -650,6 +650,7 @@ func (f *sendReceiveFolder) handleDir(file protocol.FileInfo, dbUpdateChan chan<
 		}
 
 		if err = f.inWritableDir(mkdir, file.Name); err == nil {
+			f.adjustPermissions(&file, file.Name)
 			dbUpdateChan <- dbUpdateJob{file, dbUpdateHandleDir}
 		} else {
 			f.newPullError(file.Name, fmt.Errorf("creating directory: %w", err))
@@ -675,6 +676,7 @@ func (f *sendReceiveFolder) handleDir(file protocol.FileInfo, dbUpdateChan chan<
 		f.newPullError(file.Name, fmt.Errorf("handling dir (setting metadata): %w", err))
 		return
 	}
+	f.adjustPermissions(&file, file.Name)
 	dbUpdateChan <- dbUpdateJob{file, dbUpdateHandleDir}
 }
 
@@ -1362,6 +1364,11 @@ func (f *sendReceiveFolder) shortcutFile(file, curFile protocol.FileInfo, dbUpda
 
 	f.mtimefs.Chtimes(file.Name, file.ModTime(), file.ModTime()) // never fails
 
+	// Some filesystems silently coerce or ignore permission changes. Record
+	// what the filesystem actually stored, so a later comparison against the
+	// database doesn't report a spurious local change.
+	f.adjustPermissions(&file, file.Name)
+
 	dbUpdateChan <- dbUpdateJob{file, dbUpdateShortcutFile}
 }
 
@@ -1751,6 +1758,11 @@ func (f *sendReceiveFolder) performFinish(file, curFile protocol.FileInfo, hasCu
 	// Set the correct timestamp on the new file
 	f.mtimefs.Chtimes(file.Name, file.ModTime(), file.ModTime()) // never fails
 
+	// Some filesystems silently coerce or ignore permission changes. Record
+	// what the filesystem actually stored, so a later comparison against the
+	// database doesn't report a spurious local change.
+	f.adjustPermissions(&file, file.Name)
+
 	// Record the updated file in the index
 	dbUpdateChan <- dbUpdateJob{file, dbUpdateHandleFile}
 	return nil
@@ -2091,8 +2103,14 @@ func (f *sendReceiveFolder) deleteDirOnDiskHandleChildren(dir string, scanChan c
 			return nil //nolint:nilerr
 		}
 		if !cf.IsEquivalentOptional(diskFile, protocol.FileInfoComparison{
-			ModTimeWindow:   f.modTimeWindow,
-			IgnorePerms:     f.IgnorePerms,
+			ModTimeWindow: f.modTimeWindow,
+			// We are deleting this directory, and the individual file
+			// deletions ignore permissions for the same reason as
+			// checkToBeDeleted: a permission difference may be caused by the
+			// filesystem coercing the mode, not by a local change. Treating
+			// it as a local change here would schedule a scan, which could
+			// resurrect the item.
+			IgnorePerms:     true,
 			IgnoreBlocks:    true,
 			IgnoreFlags:     protocol.LocalAllFlags,
 			IgnoreOwnership: !f.SyncOwnership,
@@ -2167,12 +2185,28 @@ func (f *sendReceiveFolder) scanIfItemChanged(name string, stat fs.FileInfo, ite
 	}
 	if !statItem.IsEquivalentOptional(item, protocol.FileInfoComparison{
 		ModTimeWindow:   f.modTimeWindow,
-		IgnorePerms:     f.IgnorePerms,
+		IgnorePerms:     fromDelete || f.IgnorePerms,
 		IgnoreBlocks:    true,
 		IgnoreFlags:     protocol.LocalAllFlags,
 		IgnoreOwnership: fromDelete || !f.SyncOwnership,
 		IgnoreXattrs:    fromDelete || !f.SyncXattrs,
 	}) {
+		// Log the values that differ. This is useful when the difference is
+		// caused by a filesystem that cannot represent the metadata we
+		// requested, as opposed to an actual local change.
+		f.sl.Debug("Item on disk differs from database",
+			slogutil.FilePath(name),
+			"diskModTime", statItem.ModTime(),
+			"dbModTime", item.ModTime(),
+			"diskSize", statItem.Size,
+			"dbSize", item.Size,
+			"diskPerms", fmt.Sprintf("%04o", statItem.Permissions&0o777),
+			"dbPerms", fmt.Sprintf("%04o", item.Permissions&0o777),
+			"diskType", statItem.Type,
+			"dbType", item.Type,
+			"diskDeleted", statItem.Deleted,
+			"dbDeleted", item.Deleted,
+		)
 		return errModified
 	}
 
@@ -2231,6 +2265,36 @@ func (f *sendReceiveFolder) setPlatformData(file *protocol.FileInfo, name string
 	}
 
 	return nil
+}
+
+// adjustPermissions updates the file info's permission bits to what the
+// filesystem actually stored. Some filesystems (FAT, Android's FUSE layer,
+// some network mounts) cannot represent arbitrary permission bits and
+// silently coerce or ignore chmod. If we keep the requested bits in the
+// database in that case, every later comparison between the disk and the
+// database reports a spurious local change, which in turn blocks deletes and
+// replacements.
+func (f *sendReceiveFolder) adjustPermissions(file *protocol.FileInfo, name string) {
+	if f.IgnorePerms || file.NoPermissions || file.IsSymlink() {
+		return
+	}
+
+	info, err := f.mtimefs.Lstat(name)
+	if err != nil {
+		return
+	}
+
+	actual := uint32(info.Mode() & 0o777)
+	if actual == file.Permissions&0o777 {
+		return
+	}
+
+	f.sl.Debug("Filesystem coerced permissions",
+		slogutil.FilePath(name),
+		"requested", fmt.Sprintf("%04o", file.Permissions&0o777),
+		"actual", fmt.Sprintf("%04o", actual),
+	)
+	file.Permissions = actual
 }
 
 func (f *sendReceiveFolder) copyOwnershipFromParent(path string) error {

@@ -652,6 +652,182 @@ func TestDeleteIgnorePerms(t *testing.T) {
 	must(t, err)
 }
 
+// TestScanIfItemChangedCoercedPerms checks that a permission difference
+// caused by the filesystem is still detected as a local change in general,
+// but does not prevent a delete.
+func TestScanIfItemChangedCoercedPerms(t *testing.T) {
+	_, f := setupSendReceiveFolder(t)
+	ffs := f.mtimefs
+
+	name := "file"
+	writeFile(t, ffs, name, []byte("hello"))
+	must(t, ffs.Chmod(name, 0o600))
+
+	stat, err := ffs.Lstat(name)
+	must(t, err)
+	fi, err := scanner.CreateFileInfo(stat, name, ffs, false, false, config.XattrFilter{})
+	must(t, err)
+
+	// Simulate a filesystem that coerces the permissions it stores.
+	must(t, ffs.Chmod(name, 0o644))
+	stat, err = ffs.Lstat(name)
+	must(t, err)
+
+	scanChan := make(chan string, 1)
+
+	// A permission change is a local modification in general...
+	if err := f.scanIfItemChanged(name, stat, fi, true, false, scanChan); !errors.Is(err, errModified) {
+		t.Errorf("expected errModified, got %v", err)
+	}
+	// ...but must not block a delete.
+	if err := f.scanIfItemChanged(name, stat, fi, true, true, scanChan); err != nil {
+		t.Errorf("expected no error when deleting, got %v", err)
+	}
+}
+
+// coercingChmodFS is a filesystem that ignores the requested mode and always
+// applies a fixed one, like FAT or Android's FUSE layer.
+type coercingChmodFS struct {
+	fs.Filesystem
+	mode fs.FileMode
+}
+
+func (f coercingChmodFS) Chmod(name string, _ fs.FileMode) error {
+	return f.Filesystem.Chmod(name, f.mode)
+}
+
+// TestPerformFinishAdjustsCoercedPermissions checks that the permissions
+// recorded in the database are the ones the filesystem actually stored, not
+// the ones we asked for.
+func TestPerformFinishAdjustsCoercedPermissions(t *testing.T) {
+	_, f := setupSendReceiveFolder(t)
+	f.mtimefs = coercingChmodFS{Filesystem: f.mtimefs, mode: 0o771}
+
+	name := "file"
+	tempName := fs.TempName(name)
+	writeFile(t, f.mtimefs, tempName, []byte("hello"))
+
+	file := protocol.FileInfo{
+		Name:        name,
+		Type:        protocol.FileInfoTypeFile,
+		Permissions: 0o660,
+		ModifiedS:   time.Unix(1234567890, 0).Unix(),
+	}
+
+	dbUpdateChan := make(chan dbUpdateJob, 1)
+	scanChan := make(chan string, 1)
+	if err := f.performFinish(file, protocol.FileInfo{}, false, tempName, dbUpdateChan, scanChan); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case job := <-dbUpdateChan:
+		if job.file.Permissions != 0o771 {
+			t.Errorf("expected coerced permissions 0771 in database, got %04o", job.file.Permissions)
+		}
+	default:
+		t.Fatal("expected a database update")
+	}
+
+	if info, err := f.mtimefs.Lstat(name); err != nil {
+		t.Fatal(err)
+	} else if info.Mode()&0o777 != 0o771 {
+		t.Errorf("expected on-disk permissions 0771, got %04o", info.Mode()&0o777)
+	}
+}
+
+// TestDeleteDirCoarseMtimeCoercedPerms is a regression test for
+// https://github.com/syncthing/syncthing/issues/9982: deleting a directory on
+// a filesystem with coarse timestamps and unchangeable permissions must not
+// leave the directory and its contents behind.
+func TestDeleteDirCoarseMtimeCoercedPerms(t *testing.T) {
+	m, f := setupSendReceiveFolder(t)
+	f.FolderConfiguration = newFolderConfiguration(m.cfg, f.ID, f.Label, config.FilesystemTypeFake, t.Name()+"?content=true&timeprecisionsecond=true")
+	f.mtimefs = f.FolderConfiguration.Filesystem(fs.NewMtimeOption(m.sdb, f.ID))
+
+	dir := "dir"
+	must(t, f.mtimefs.MkdirAll(dir, 0o777))
+	name := dir + "/file"
+	writeFile(t, f.mtimefs, name, []byte("hello"))
+
+	// A timestamp that a whole-second filesystem cannot represent.
+	virtual := time.Unix(1234567891, 987654321)
+	must(t, f.mtimefs.Chtimes(name, virtual, virtual))
+	must(t, f.mtimefs.Chtimes(dir, virtual, virtual))
+	must(t, f.scanSubdirs(t.Context(), nil))
+
+	cur, hasCur, err := m.sdb.GetDeviceFile(f.ID, protocol.LocalDeviceID, name)
+	must(t, err)
+	if !hasCur {
+		t.Fatal("file missing from database after scan")
+	}
+
+	// Simulate permissions being coerced by the filesystem after the file was
+	// recorded in the database.
+	must(t, f.mtimefs.Chmod(name, 0o771))
+
+	scanChan := make(chan string, 10)
+
+	del := cur
+	del.Deleted = true
+	del.Version = del.Version.Update(device1.Short())
+	if err := f.checkToBeDeleted(del, cur, hasCur, scanChan); err != nil {
+		t.Fatalf("checkToBeDeleted: %v", err)
+	}
+	if err := f.deleteItemOnDisk(cur, scanChan); err != nil {
+		t.Fatalf("deleteItemOnDisk: %v", err)
+	}
+	if _, err := f.mtimefs.Lstat(name); !fs.IsNotExist(err) {
+		t.Errorf("file still exists after delete (err=%v)", err)
+	}
+
+	dirCur, hasDir, err := m.sdb.GetDeviceFile(f.ID, protocol.LocalDeviceID, dir)
+	must(t, err)
+	if !hasDir {
+		t.Fatal("directory missing from database after scan")
+	}
+	dirDel := dirCur
+	dirDel.Deleted = true
+	dirDel.Version = dirDel.Version.Update(device1.Short())
+	if err := f.checkToBeDeleted(dirDel, dirCur, hasDir, scanChan); err != nil {
+		t.Fatalf("checkToBeDeleted (dir): %v", err)
+	}
+	if err := f.deleteDirOnDisk(dir, scanChan); err != nil {
+		t.Fatalf("deleteDirOnDisk: %v", err)
+	}
+	if _, err := f.mtimefs.Lstat(dir); !fs.IsNotExist(err) {
+		t.Errorf("directory still exists after delete (err=%v)", err)
+	}
+}
+
+// TestDeleteDirHandleChildrenIgnorePerms checks that a permission difference
+// on a child does not cause the child to be scanned when its parent directory
+// is being deleted. Scanning would record a local change and could resurrect
+// the item that is supposed to be deleted.
+func TestDeleteDirHandleChildrenIgnorePerms(t *testing.T) {
+	_, f := setupSendReceiveFolder(t)
+
+	dir := "dir"
+	name := dir + "/file"
+	must(t, f.mtimefs.MkdirAll(dir, 0o777))
+	writeFile(t, f.mtimefs, name, []byte("hello"))
+	must(t, f.scanSubdirs(t.Context(), nil))
+
+	// Change only the permissions on disk, as a filesystem that coerces the
+	// mode would do after we requested something else.
+	must(t, f.mtimefs.Chmod(name, 0o600))
+
+	scanChan := make(chan string, 1)
+	if err := f.deleteDirOnDiskHandleChildren(dir, scanChan); !errors.Is(err, errDirNotEmpty) {
+		t.Errorf("expected errDirNotEmpty, got %v", err)
+	}
+	select {
+	case path := <-scanChan:
+		t.Errorf("unexpected scan scheduled for %q", path)
+	default:
+	}
+}
+
 func TestCopyOwner(t *testing.T) {
 	// Verifies that owner and group are copied from the parent, for both
 	// files and directories.

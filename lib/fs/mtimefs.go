@@ -88,8 +88,7 @@ func (f *mtimeFS) Stat(name string) (FileInfo, error) {
 		return nil, err
 	}
 
-	ondisk, virtual := f.load(name)
-	if ondisk.Equal(info.ModTime()) {
+	if virtual, ok := f.virtualMtime(name, info.ModTime()); ok {
 		info = mtimeFileInfo{
 			FileInfo: info,
 			mtime:    virtual,
@@ -105,8 +104,7 @@ func (f *mtimeFS) Lstat(name string) (FileInfo, error) {
 		return nil, err
 	}
 
-	ondisk, virtual := f.load(name)
-	if ondisk.Equal(info.ModTime()) {
+	if virtual, ok := f.virtualMtime(name, info.ModTime()); ok {
 		info = mtimeFileInfo{
 			FileInfo: info,
 			mtime:    virtual,
@@ -122,6 +120,37 @@ func (f *mtimeFS) Create(name string) (File, error) {
 		return nil, err
 	}
 	return mtimeFile{fd, f}, nil
+}
+
+func (f *mtimeFS) Remove(name string) error {
+	if err := f.Filesystem.Remove(name); err != nil {
+		return err
+	}
+	// The file is gone, so the virtual mtime mapping is meaningless. Remove
+	// it so it can't be mistakenly applied to a future file with the same
+	// name whose on-disk timestamp happens to coincide.
+	f.delete(name)
+	return nil
+}
+
+func (f *mtimeFS) Rename(oldname, newname string) error {
+	if err := f.Filesystem.Rename(oldname, newname); err != nil {
+		return err
+	}
+	// A rename doesn't change the modification time, so the virtual mtime
+	// mapping follows the file to its new name. This preserves nanosecond
+	// precision across renames and avoids leaving a stale mapping behind
+	// under the old name.
+	ondisk, virtual := f.load(oldname)
+	f.delete(oldname)
+	if virtual.IsZero() {
+		// No remapping was needed for the source, so the destination must
+		// not inherit any stale mapping from a previous file with that name.
+		f.delete(newname)
+	} else {
+		f.save(newname, ondisk, virtual)
+	}
+	return nil
 }
 
 func (f *mtimeFS) Open(name string) (File, error) {
@@ -159,12 +188,59 @@ func (f *mtimeFS) save(name string, ondisk, virtual time.Time) {
 	_ = f.db.PutMtime(f.folderID, name, ondisk, virtual)
 }
 
+func (f *mtimeFS) delete(name string) {
+	if f.caseInsensitive {
+		name = UnicodeLowercaseNormalized(name)
+	}
+	_ = f.db.DeleteMtime(f.folderID, name)
+}
+
 func (f *mtimeFS) load(name string) (ondisk, virtual time.Time) {
 	if f.caseInsensitive {
 		name = UnicodeLowercaseNormalized(name)
 	}
 
 	return f.db.GetMtime(f.folderID, name)
+}
+
+// The coarsest timestamp granularity we expect to encounter. FAT stores
+// timestamps with two-second granularity; most other filesystems are at least
+// as precise as one second.
+const maxMtimeGranularity = 2 * time.Second
+
+// virtualMtime returns the stored virtual modification time for the named
+// file, if the stored mapping still applies to the given on-disk
+// modification time.
+//
+// Normally the on-disk time must match the time recorded when the mapping was
+// created exactly. However, some filesystems (FAT, various network
+// filesystems, Android's storage layer) store timestamps with a granularity
+// of one or two seconds, may round rather than truncate, or apply a timestamp
+// change asynchronously. In those cases the time observed later can differ
+// from both the recorded on-disk time and the virtual time by up to the
+// filesystem's timestamp granularity. Since a mapping is only stored when the
+// filesystem could not represent the virtual time exactly, treat an on-disk
+// time within the coarsest granularity we support as a match rather than
+// reporting a spurious modification.
+func (f *mtimeFS) virtualMtime(name string, onDisk time.Time) (time.Time, bool) {
+	ondisk, virtual := f.load(name)
+	if virtual.IsZero() {
+		return time.Time{}, false
+	}
+	if ondisk.Equal(onDisk) {
+		return virtual, true
+	}
+	if absDuration(onDisk.Sub(virtual)) <= maxMtimeGranularity {
+		return virtual, true
+	}
+	return time.Time{}, false
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
 }
 
 // The mtimeFileInfo is an os.FileInfo that lies about the ModTime().
@@ -191,8 +267,7 @@ func (f mtimeFile) Stat() (FileInfo, error) {
 		return nil, err
 	}
 
-	ondisk, virtual := f.fs.load(f.Name())
-	if ondisk.Equal(info.ModTime()) {
+	if virtual, ok := f.fs.virtualMtime(f.Name(), info.ModTime()); ok {
 		info = mtimeFileInfo{
 			FileInfo: info,
 			mtime:    virtual,

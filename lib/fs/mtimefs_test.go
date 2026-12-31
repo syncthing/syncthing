@@ -224,6 +224,116 @@ func TestMtimeFSInsensitive(t *testing.T) {
 	})
 }
 
+func TestMtimeFSCoarseTimestamps(t *testing.T) {
+	// The virtual time has nanosecond precision that a coarse filesystem
+	// cannot represent. Use an odd second so that the one- and two-second
+	// truncations differ.
+	virtual := time.Unix(1234567891, 987654321)
+
+	testCases := []struct {
+		name    string
+		applied time.Time
+		want    time.Time
+	}{
+		// Timestamps truncated to the filesystem's granularity.
+		{"truncated to second", virtual.Truncate(time.Second), virtual},
+		{"truncated to two seconds", virtual.Truncate(2 * time.Second), virtual},
+		// Timestamps rounded up rather than truncated.
+		{"rounded up to second", virtual.Truncate(time.Second).Add(time.Second), virtual},
+		{"rounded up to two seconds", virtual.Truncate(2 * time.Second).Add(2 * time.Second), virtual},
+		// A genuine change outside the supported granularity.
+		{"changed", virtual.Add(maxMtimeGranularity + time.Second), virtual.Add(maxMtimeGranularity + time.Second)},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			td := t.TempDir()
+			file := "file"
+			if err := os.WriteFile(filepath.Join(td, file), []byte("hello"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			mtimefs := newMtimeFS(td, make(mapStore))
+
+			// Simulate a filesystem that applies timestamp changes
+			// asynchronously: the Chtimes call itself doesn't change anything
+			// on disk, so the mapping is recorded against the old on-disk
+			// time.
+			mtimefs.chtimes = func(string, time.Time, time.Time) error { return nil }
+			if err := mtimefs.Chtimes(file, virtual, virtual); err != nil {
+				t.Fatal(err)
+			}
+
+			// Now the filesystem gets around to applying the timestamp, with
+			// reduced precision.
+			if err := os.Chtimes(filepath.Join(td, file), virtual, tc.applied); err != nil {
+				t.Fatal(err)
+			}
+
+			info, err := mtimefs.Lstat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.ModTime().Equal(tc.want) {
+				t.Errorf("expected %v, got %v", tc.want, info.ModTime())
+			}
+		})
+	}
+}
+
+func TestMtimeFSRenameRemove(t *testing.T) {
+	td := t.TempDir()
+	file := "file"
+	renamed := "renamed"
+
+	virtual := time.Unix(1234567890, 987654321)
+	ondisk := virtual.Truncate(time.Second)
+
+	mtimefs := newMtimeFS(td, make(mapStore))
+	// Pretend the underlying filesystem only stores whole seconds.
+	mtimefs.chtimes = func(name string, atime, mtime time.Time) error {
+		return os.Chtimes(name, atime, mtime.Truncate(time.Second))
+	}
+
+	if err := os.WriteFile(filepath.Join(td, file), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mtimefs.Chtimes(file, virtual, virtual); err != nil {
+		t.Fatal(err)
+	}
+
+	// The mapping follows a rename, as a rename doesn't change the mtime.
+	if err := mtimefs.Rename(file, renamed); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := mtimefs.Lstat(renamed); err != nil {
+		t.Fatal(err)
+	} else if !info.ModTime().Equal(virtual) {
+		t.Errorf("expected %v after rename, got %v", virtual, info.ModTime())
+	}
+	if _, virtual := mtimefs.load(file); !virtual.IsZero() {
+		t.Errorf("expected no mapping for old name, got %v", virtual)
+	}
+
+	// Removing the file removes the mapping, so a new file with the same
+	// name and the same on-disk timestamp doesn't inherit the old virtual
+	// timestamp.
+	if err := mtimefs.Remove(renamed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(td, renamed), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(td, renamed), ondisk, ondisk); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := mtimefs.Lstat(renamed); err != nil {
+		t.Fatal(err)
+	} else if !info.ModTime().Equal(ondisk) {
+		t.Errorf("expected %v, got stale virtual time %v", ondisk, info.ModTime())
+	}
+}
+
 // The mapStore is a simple database
 
 type mapStore map[string][2]time.Time
