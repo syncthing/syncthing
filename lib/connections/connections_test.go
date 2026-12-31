@@ -502,11 +502,11 @@ func mustGetCert(b interface{ Fatal(...any) }) tls.Certificate {
 }
 
 type stubPriorityConn struct {
-protocol.Connection
-id       protocol.DeviceID
-connID   string
-priority int
-closed   chan error
+	protocol.Connection
+	id       protocol.DeviceID
+	connID   string
+	priority int
+	closed   chan error
 }
 
 func (s *stubPriorityConn) DeviceID() protocol.DeviceID { return s.id }
@@ -514,50 +514,50 @@ func (s *stubPriorityConn) ConnectionID() string        { return s.connID }
 func (s *stubPriorityConn) Priority() int               { return s.priority }
 func (s *stubPriorityConn) String() string              { return s.connID }
 func (s *stubPriorityConn) Close(err error) {
-select {
-case s.closed <- err:
-default:
-}
+	select {
+	case s.closed <- err:
+	default:
+	}
 }
 
 func TestAccountAddedConnectionUpgradeThreshold(t *testing.T) {
-devID := protocol.DeviceID{1}
-tracker := &deviceConnectionTracker{}
+	devID := protocol.DeviceID{1}
+	tracker := &deviceConnectionTracker{}
 
-wanConn := &stubPriorityConn{
-id:       devID,
-connID:   "wan",
-priority: 30,
-closed:   make(chan error, 1),
-}
-tracker.accountAddedConnection(wanConn, protocol.Hello{NumConnections: 1}, 10)
+	wanConn := &stubPriorityConn{
+		id:       devID,
+		connID:   "wan",
+		priority: 30,
+		closed:   make(chan error, 1),
+	}
+	tracker.accountAddedConnection(wanConn, protocol.Hello{NumConnections: 1}, 10)
 
-select {
-case err := <-wanConn.closed:
-t.Fatalf("new connection closed itself with %v", err)
-case <-time.After(50 * time.Millisecond):
-}
+	select {
+	case err := <-wanConn.closed:
+		t.Fatalf("new connection closed itself with %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 
-lanConn := &stubPriorityConn{
-id:       devID,
-connID:   "lan",
-priority: 10,
-closed:   make(chan error, 1),
-}
-tracker.accountAddedConnection(lanConn, protocol.Hello{NumConnections: 1}, 10)
+	lanConn := &stubPriorityConn{
+		id:       devID,
+		connID:   "lan",
+		priority: 10,
+		closed:   make(chan error, 1),
+	}
+	tracker.accountAddedConnection(lanConn, protocol.Hello{NumConnections: 1}, 10)
 
-select {
-case err := <-wanConn.closed:
-if !errors.Is(err, errReplacingConnection) {
-t.Fatalf("expected errReplacingConnection, got %v", err)
-}
-case <-time.After(time.Second):
-t.Fatal("expected worse connection to be closed")
-}
+	select {
+	case err := <-wanConn.closed:
+		if !errors.Is(err, errReplacingConnection) {
+			t.Fatalf("expected errReplacingConnection, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected worse connection to be closed")
+	}
 
-select {
-case err := <-lanConn.closed:
-t.Fatalf("better connection closed itself with %v", err)
-case <-time.After(50 * time.Millisecond):
-}
+	select {
+	case err := <-lanConn.closed:
+		t.Fatalf("better connection closed itself with %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 }
