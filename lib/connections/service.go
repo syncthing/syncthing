@@ -76,7 +76,6 @@ var (
 )
 
 const (
-	perDeviceWarningIntv          = 15 * time.Minute
 	tlsHandshakeTimeout           = 10 * time.Second
 	minConnectionLoopSleep        = 5 * time.Second
 	stdConnectionLoopSleep        = time.Minute
@@ -1344,8 +1343,9 @@ func (c *deviceConnectionTracker) accountAddedConnection(conn protocol.Connectio
 	// Update active connections metric
 	metricDeviceActiveConnections.WithLabelValues(d.String()).Inc()
 
-	// Close any connections we no longer want to retain.
-	c.closeWorsePriorityConnectionsLocked(d, conn.Priority()-upgradeThreshold)
+	// Close any connections we no longer want to retain (those with a
+	// priority worse than ours + the threshold).
+	c.closeWorsePriorityConnectionsLocked(d, conn.Priority()+upgradeThreshold)
 }
 
 func (c *deviceConnectionTracker) accountRemovedConnection(conn protocol.Connection) {
