@@ -16,11 +16,15 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
 
-var errNotSupported = errors.New("symlinks not supported")
+var (
+	errNotSupported       = errors.New("symlinks not supported")
+	testingRootCloseDelay = 0 * time.Second // must close immediately so t.Cleanup can delete temporary dirs
+)
 
 func (*BasicFilesystem) ReadSymlink(path string) (string, error) {
 	return "", errNotSupported
