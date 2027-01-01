@@ -228,3 +228,8 @@ func (m metricsDB) PrefixKV(prefix string) (iter.Seq[KeyValue], func() error) {
 	defer m.account("-", "PrefixKV")()
 	return m.DB.PrefixKV(prefix)
 }
+
+func (m metricsDB) PrefixCount(prefix string) (int, error) {
+	defer m.account("-", "PrefixCount")()
+	return m.DB.PrefixCount(prefix)
+}

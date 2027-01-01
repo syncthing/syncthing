@@ -115,6 +115,7 @@ type KV interface {
 	PutKV(key string, val []byte) error
 	DeleteKV(key string) error
 	PrefixKV(prefix string) (iter.Seq[KeyValue], func() error)
+	PrefixCount(prefix string) (int, error)
 }
 
 type BlockMapEntry struct {

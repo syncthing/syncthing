@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/ccding/go-stun/stun"
@@ -85,6 +86,7 @@ func New(cfg config.Wrapper, subscriber Subscriber, conn net.PacketConn) *Servic
 
 func (s *Service) Serve(ctx context.Context) error {
 	defer func() {
+		s.observeExternalIP(nil)
 		s.setNATType(NATUnknown)
 		s.setExternalAddress(nil, "")
 	}()
@@ -100,6 +102,7 @@ func (s *Service) Serve(ctx context.Context) error {
 		}
 
 		if s.cfg.Options().IsStunDisabled() {
+			s.observeExternalIP(nil)
 			timer.Reset(time.Second)
 			continue
 		}
@@ -123,6 +126,7 @@ func (s *Service) Serve(ctx context.Context) error {
 			// Are we disabled?
 			if s.cfg.Options().IsStunDisabled() {
 				slog.InfoContext(ctx, "STUN disabled")
+				s.observeExternalIP(nil)
 				s.setNATType(NATUnknown)
 				s.setExternalAddress(nil, "")
 				goto disabled
@@ -170,6 +174,7 @@ func (s *Service) runStunForServer(ctx context.Context, addr string) error {
 		return fmt.Errorf("%s: bad result: %v", addr, natType)
 	}
 
+	s.observeExternalIP(extAddr)
 	s.setNATType(natType)
 	l.Debugf("%s detected NAT type: %s via %s", s, natType, addr)
 
@@ -192,6 +197,7 @@ func (s *Service) stunKeepAlive(ctx context.Context, addr string, extAddr *Host)
 
 	var ourLastWrite time.Time
 	for {
+		s.observeExternalIP(extAddr)
 		if areDifferent(s.addr, extAddr) {
 			// If the port has changed (addresses are not equal but the hosts are equal),
 			// we're probably spending too much time between keepalives, reduce the sleep.
@@ -246,6 +252,18 @@ func (s *Service) stunKeepAlive(ctx context.Context, addr string, extAddr *Host)
 		}
 		ourLastWrite = time.Now()
 	}
+}
+
+func (s *Service) observeExternalIP(addr *Host) {
+	observer, ok := s.subscriber.(interface{ OnExternalIPObserved(netip.Addr) })
+	if !ok {
+		return
+	}
+	var ip netip.Addr
+	if addr != nil {
+		ip, _ = netip.ParseAddr(addr.IP())
+	}
+	observer.OnExternalIPObserved(ip)
 }
 
 func (s *Service) setNATType(natType NATType) {

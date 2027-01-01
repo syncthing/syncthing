@@ -37,6 +37,9 @@ const (
 	MaxRescanIntervalS   = 365 * 24 * 60 * 60
 )
 
+// DefaultDHTBootstrapRecord resolves the default DHT bootstrap peers via DNS TXT records.
+const DefaultDHTBootstrapRecord = "dht.syncthing.net"
+
 var (
 	// DefaultTCPPort defines default TCP port used if the URI does not specify one, for example tcp://0.0.0.0
 	DefaultTCPPort = 22000

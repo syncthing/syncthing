@@ -23,6 +23,9 @@ func getRedactedConfig(s *service) config.Configuration {
 	if rawConf.GUI.User != "" {
 		rawConf.GUI.User = "REDACTED"
 	}
+	if rawConf.Options.RawDiscoveryEncryptionKey != "" {
+		rawConf.Options.RawDiscoveryEncryptionKey = "REDACTED"
+	}
 
 	for folderIdx, folderCfg := range rawConf.Folders {
 		for deviceIdx, deviceCfg := range folderCfg.Devices {
