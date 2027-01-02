@@ -12,7 +12,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
+
+var testingRootCloseDelay = 1 * time.Second
 
 func (f *BasicFilesystem) CreateSymlink(target, name string) error {
 	return f.withRoot(func(root filesystemRoot) error {

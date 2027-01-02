@@ -14,8 +14,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
-	"sync"
-	"testing"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -30,8 +28,6 @@ var (
 	errInvalidFilenameWindowsReservedChar = errors.New("name is invalid, contains Windows reserved character")
 	errTraversingSymlink                  = errors.New("traversing symlink")
 )
-
-var testingRootCloseDelay time.Duration = 0
 
 type OptionJunctionsAsDirs struct{}
 
@@ -57,14 +53,23 @@ type BasicFilesystem struct {
 	options         []Option
 	userCache       *userCache
 	groupCache      *groupCache
-
-	rootMut        sync.Mutex
-	root           *os.Root
-	rootUsage      int
-	rootCloseDelay time.Duration
-	rootCloseTimer *time.Timer
 }
 
+// filesystemRoot is the subset of os.Root used by BasicFilesystem.
+type filesystemRoot interface {
+	Chmod(string, os.FileMode) error
+	Chtimes(string, time.Time, time.Time) error
+	Lchown(string, int, int) error
+	Lstat(string) (os.FileInfo, error)
+	Mkdir(string, os.FileMode) error
+	MkdirAll(string, os.FileMode) error
+	OpenFile(string, int, os.FileMode) (*os.File, error)
+	Readlink(string) (string, error)
+	Remove(string) error
+	RemoveAll(string) error
+	Rename(string, string) error
+	Symlink(string, string) error
+}
 type (
 	userCache  = valueCache[string, *user.User]
 	groupCache = valueCache[string, *user.Group]
@@ -118,17 +123,19 @@ func newBasicFilesystem(root string, opts ...Option) *BasicFilesystem {
 		groupCache: newValueCache(time.Hour, user.LookupGroupId),
 	}
 
-	// Close roots immediately in tests so they don't outlive temporary directories.
-	if testing.Testing() {
-		fs.rootCloseDelay = testingRootCloseDelay
-	} else {
-		fs.rootCloseDelay = 15 * time.Second
-	}
-
 	for _, opt := range opts {
 		opt.apply(fs)
 	}
 	return fs
+}
+
+func (f *BasicFilesystem) withOSRoot(fn func(filesystemRoot) error) error {
+	root, ret, err := globalOSRootCache.take(f.rootPath)
+	if err != nil {
+		return err
+	}
+	defer ret()
+	return fn(root)
 }
 
 func (f *BasicFilesystem) rooted(name string) (string, error) {
